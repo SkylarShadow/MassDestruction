@@ -43,7 +43,7 @@ struct MASSBILITY_API FMassForcedMovementRequest
 	uint8 Priority = 0;
 	EMassForcedMovementMode Mode = EMassForcedMovementMode::Displacement;
 	EMassForcedMovementBlend Blend = EMassForcedMovementBlend::Replace;
-	EMassForcedMovementCollisionPolicy CollisionPolicy = EMassForcedMovementCollisionPolicy::Ignore;
+	EMassForcedMovementCollisionPolicy CollisionPolicy = EMassForcedMovementCollisionPolicy::AdapterDefault;
 	uint32 SimulationTick = 0;
 };
 
@@ -70,7 +70,7 @@ class MASSBILITY_API IMassMovementAdapter
 {
 public:
 	virtual ~IMassMovementAdapter() = default;
-	virtual bool ResolveForcedMovement(const FMassMovementResolveParams& Params,
+	virtual bool ResolveMovement(const FMassMovementResolveParams& Params,
 		FMassMovementResolveResult& OutResult) = 0;
 };
 

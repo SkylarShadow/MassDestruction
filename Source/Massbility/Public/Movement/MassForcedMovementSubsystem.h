@@ -37,14 +37,14 @@ public:
 	int32 GetPendingRequestCount() const { return PendingRequests.Num(); }
 
 private:
-	friend class UMassForcedMovementProcessor;
+	friend class UMassUnitMovementProcessor;
 
 	void FlushRequests(FMassEntityManager& EntityManager, FMassExecutionContext& Context, uint32 CurrentTick);
 	EMassForcedMovementFailure ApplyRequest(FMassEntityManager& EntityManager,
 		FMassExecutionContext& Context, const FMassForcedMovementRequest& Request, uint32 CurrentTick);
-	bool TickEntity(FMassEntityHandle Entity, uint32 CurrentTick, float TickSeconds,
-		const FMassStateFragment& State, FTransformFragment& Transform,
-		FMassForcedMovementFragment& Movement);
+	bool TickEntity(uint32 CurrentTick, float TickSeconds, const FMassStateFragment& State,
+		const FVector& CurrentLocation, FMassForcedMovementFragment& Movement,
+		FVector& OutDesiredDelta, bool& bOutLastTick);
 	void RecordFailure(EMassForcedMovementFailure Failure);
 
 	UPROPERTY(Transient)

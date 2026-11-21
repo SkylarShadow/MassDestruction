@@ -21,15 +21,8 @@ struct MASSBILITY_API FMassForcedMovementFragment : public FMassFragment
 	uint32 RequestSerial = 0;
 	uint8 Priority = 0;
 	EMassForcedMovementMode Mode = EMassForcedMovementMode::Displacement;
-	EMassForcedMovementCollisionPolicy CollisionPolicy = EMassForcedMovementCollisionPolicy::Ignore;
+	EMassForcedMovementCollisionPolicy CollisionPolicy = EMassForcedMovementCollisionPolicy::AdapterDefault;
 	bool bActive = false;
 
 	void Reset() { *this = {}; }
-};
-
-/** Limits forced movement processing to entities with an active request. */
-USTRUCT()
-struct MASSBILITY_API FMassHasForcedMovementTag : public FMassTag
-{
-	GENERATED_BODY()
 };

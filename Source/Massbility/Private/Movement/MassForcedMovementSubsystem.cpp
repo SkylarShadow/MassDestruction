@@ -173,10 +173,6 @@ EMassForcedMovementFailure UMassForcedMovementSubsystem::ApplyRequest(
 		Movement->Reset();
 		return EMassForcedMovementFailure::DeadTarget;
 	}
-	if (!MovementAdapter && Request.CollisionPolicy != EMassForcedMovementCollisionPolicy::Ignore)
-	{
-		return EMassForcedMovementFailure::UnsupportedCollision;
-	}
 	if (Movement->bActive)
 	{
 		if (Request.Blend == EMassForcedMovementBlend::RejectIfActive)
@@ -214,17 +210,15 @@ EMassForcedMovementFailure UMassForcedMovementSubsystem::ApplyRequest(
 	Movement->Mode = Request.Mode;
 	Movement->CollisionPolicy = Request.CollisionPolicy;
 	Movement->bActive = true;
-	if (!bWasActive)
-	{
-		Context.Defer().AddTag<FMassHasForcedMovementTag>(Request.Target);
-	}
 	return EMassForcedMovementFailure::None;
 }
 
-bool UMassForcedMovementSubsystem::TickEntity(const FMassEntityHandle Entity, const uint32 CurrentTick,
-	const float TickSeconds, const FMassStateFragment& State, FTransformFragment& Transform,
-	FMassForcedMovementFragment& Movement)
+bool UMassForcedMovementSubsystem::TickEntity(const uint32 CurrentTick,
+	const float TickSeconds, const FMassStateFragment& State, const FVector& CurrentLocation,
+	FMassForcedMovementFragment& Movement, FVector& OutDesiredDelta, bool& bOutLastTick)
 {
+	OutDesiredDelta = FVector::ZeroVector;
+	bOutLastTick = false;
 	if (!Movement.bActive)
 	{
 		return false;
@@ -243,59 +237,22 @@ bool UMassForcedMovementSubsystem::TickEntity(const FMassEntityHandle Entity, co
 		return true;
 	}
 	const uint32 DeltaTicks = ExpectedAppliedTicks - Movement.AppliedTicks;
-	const FVector CurrentLocation = Transform.GetTransform().GetLocation();
-	FVector DesiredDelta = FVector::ZeroVector;
 	if (Movement.Mode == EMassForcedMovementMode::Velocity)
 	{
-		DesiredDelta = Movement.Vector * TickSeconds * static_cast<float>(DeltaTicks);
+		OutDesiredDelta = Movement.Vector * TickSeconds * static_cast<float>(DeltaTicks);
 	}
 	else
 	{
 		const FVector TotalDisplacement = Movement.Mode == EMassForcedMovementMode::ToLocation
 			? Movement.Vector - Movement.StartLocation : Movement.Vector;
-		DesiredDelta = TotalDisplacement * (static_cast<float>(DeltaTicks) / static_cast<float>(DurationTicks));
+		OutDesiredDelta = TotalDisplacement * (static_cast<float>(DeltaTicks) / static_cast<float>(DurationTicks));
 		if (ExpectedAppliedTicks == DurationTicks && Movement.Mode == EMassForcedMovementMode::ToLocation)
 		{
-			DesiredDelta = Movement.Vector - CurrentLocation;
+			OutDesiredDelta = Movement.Vector - CurrentLocation;
 		}
-	}
-
-	FMassMovementResolveResult Result;
-	if (MovementAdapter)
-	{
-		FMassMovementResolveParams Params;
-		Params.Entity = Entity;
-		Params.CurrentLocation = CurrentLocation;
-		Params.DesiredDelta = DesiredDelta;
-		Params.CollisionPolicy = Movement.CollisionPolicy;
-		if (!MovementAdapter->ResolveForcedMovement(Params, Result))
-		{
-			Result.bBlocked = true;
-			Result.bFinished = true;
-		}
-	}
-	else
-	{
-		Result.AppliedDelta = DesiredDelta;
-	}
-
-	if (!Result.AppliedDelta.ContainsNaN())
-	{
-		FTransform UpdatedTransform = Transform.GetTransform();
-		UpdatedTransform.AddToTranslation(Result.AppliedDelta);
-		Transform.SetTransform(UpdatedTransform);
 	}
 	Movement.AppliedTicks = ExpectedAppliedTicks;
-	if (Result.bBlocked)
-	{
-		++Stats.Blocked;
-	}
-	if (Result.bFinished || Result.bBlocked || ExpectedAppliedTicks >= DurationTicks)
-	{
-		Movement.Reset();
-		++Stats.Completed;
-		return false;
-	}
+	bOutLastTick = ExpectedAppliedTicks >= DurationTicks;
 	return true;
 }
 

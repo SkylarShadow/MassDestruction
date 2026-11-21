@@ -12,8 +12,11 @@
 #include "MassEntityManager.h"
 #include "MassEntitySubsystem.h"
 #include "MassEntityView.h"
+#include "MassMovementFragments.h"
 #include "Mass/EntityFragments.h"
 #include "Targeting/MassUnitHitShapeFragment.h"
+#include "Movement/MassUnitMovementFragments.h"
+#include "Movement/MassUnitMovementTrait.h"
 
 
 //根据一个 UMassUnitDefinition，创建并初始化一个完整的 Mass Entity
@@ -102,6 +105,15 @@ FMassEntityHandle FMassEntityFactory::Create(UMassRuntimeSubsystem& Subsystem,
 		HitShape.Radius = FMath::Max(0.0f, UnitDefinition.GetHitRadius());
 		HitShape.HalfHeight = FMath::Max(HitShape.Radius, UnitDefinition.GetHitHalfHeight());
 		HitShape.bEnabled = HitShape.Radius > 0.0f;
+		FMassUnitMovementFragment& Movement = EntityView.GetFragmentData<FMassUnitMovementFragment>();
+		Movement.Radius = HitShape.Radius;
+		Movement.HalfHeight = HitShape.HalfHeight;
+	}
+	if (const UMassUnitMovementTrait* MovementTrait = UnitDefinition.GetMovementTrait())
+	{
+		FMassEntityView MovementView(EntityManager, Entity);
+		FMassUnitMovementFragment& Movement = MovementView.GetFragmentData<FMassUnitMovementFragment>();
+		MovementTrait->InitializeEntity(EntityManager, Entity, Movement);
 	}
 
 	const FMassCompiledAbilityLoadout* Loadout = AbilitySubsystem
@@ -110,6 +122,7 @@ FMassEntityHandle FMassEntityFactory::Create(UMassRuntimeSubsystem& Subsystem,
 	{
 		EntityManager.AddTagToEntity(Entity, FMassHasAbilitiesTag::StaticStruct());
 	}
+	EntityManager.AddTagToEntity(Entity, FMassCustomMovementTag::StaticStruct());
 
 	return Entity;
 }

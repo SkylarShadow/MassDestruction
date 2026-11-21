@@ -18,6 +18,7 @@ public class Massbility : ModuleRules
 				"GameplayTags",
 				"MassCore",
 				"MassEntity",
+				"MassMovement",
 			}
 			);
 

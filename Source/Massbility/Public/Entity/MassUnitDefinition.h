@@ -10,6 +10,7 @@
 #include "MassUnitDefinition.generated.h"
 
 class UMassAbilityDefinition;
+class UMassUnitMovementTrait;
 
 USTRUCT(BlueprintType)
 struct FMassAttributeInitialValue
@@ -35,6 +36,7 @@ public:
 	float GetInitialHealth() const { return InitialHealth; }
 	float GetInitialMaxHealth() const { return InitialMaxHealth; }
 	float GetInitialMoveSpeed() const { return InitialMoveSpeed; }
+	const UMassUnitMovementTrait* GetMovementTrait() const { return MovementTrait; }
 	float GetHitRadius() const { return HitRadius; }
 	float GetHitHalfHeight() const { return HitHalfHeight; }
 	int32 GetTeamId() const { return TeamId; }
@@ -56,6 +58,10 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Unit", meta = (ClampMin = "0.0", AllowPrivateAccess = "true"))
 	float InitialMoveSpeed = 300.0f;
+
+	/** Optional: no trait means no ordinary locomotion; forced movement still works. */
+	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMassUnitMovementTrait> MovementTrait;
 
 	/** Upright capsule used by query-based weapon hits. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Hit Shape", meta = (ClampMin = "0.0", AllowPrivateAccess = "true"))

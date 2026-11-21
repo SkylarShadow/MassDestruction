@@ -19,7 +19,7 @@ UMassSpatialBuildProcessor::UMassSpatialBuildProcessor()
 	bRequiresGameThreadExecution = true;
 	ExecutionFlags = static_cast<int32>(EProcessorExecutionFlags::AllNetModes);
 	ExecutionOrder.ExecuteInGroup = FName(TEXT("Massbility.SpatialBuild"));
-	ExecutionOrder.ExecuteAfter.Add(FName(TEXT("Massbility.ForcedMovement")));
+	ExecutionOrder.ExecuteAfter.Add(FName(TEXT("Massbility.UnitMovement")));
 }
 
 bool UMassSpatialBuildProcessor::ShouldAllowQueryBasedPruning(const bool bRuntimeMode) const
