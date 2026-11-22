@@ -51,6 +51,7 @@ struct MASSBILITY_API FMassMovementResolveParams
 {
 	FMassEntityHandle Entity;
 	FVector CurrentLocation = FVector::ZeroVector;
+	FQuat CurrentRotation = FQuat::Identity;
 	FVector DesiredDelta = FVector::ZeroVector;
 	EMassForcedMovementCollisionPolicy CollisionPolicy = EMassForcedMovementCollisionPolicy::Ignore;
 };

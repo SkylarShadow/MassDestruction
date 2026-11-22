@@ -10,7 +10,7 @@
 #include "Mass/EntityFragments.h"
 #include "MassExecutionContext.h"
 #include "Targeting/MassSpatialSubsystem.h"
-#include "Targeting/MassUnitHitShapeFragment.h"
+#include "Shape/MassUnitShapeFragments.h"
 
 UMassSpatialBuildProcessor::UMassSpatialBuildProcessor()
 	: SourceQuery(*this)
@@ -61,9 +61,10 @@ void UMassSpatialBuildProcessor::Execute(FMassEntityManager& EntityManager, FMas
 			{
 				continue;
 			}
-			SpatialSubsystem->Add(ChunkContext.GetEntity(It), Transforms[It].GetTransform().GetLocation(),
-				Units[It].TeamId, States[It].RuntimeTags,
-				Shapes[It].bEnabled ? Shapes[It].Radius : 0.0f, Shapes[It].HalfHeight);
+			SpatialSubsystem->Add(ChunkContext.GetEntity(It),
+				Transforms[It].GetTransform().GetLocation()
+					+ Transforms[It].GetTransform().GetRotation().RotateVector(Shapes[It].Shape.LocalOffset),
+				Units[It].TeamId, States[It].RuntimeTags, Shapes[It].Shape);
 		}
 	});
 }

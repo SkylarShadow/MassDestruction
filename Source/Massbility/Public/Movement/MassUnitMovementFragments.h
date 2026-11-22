@@ -13,8 +13,6 @@ struct MASSBILITY_API FMassUnitMovementFragment : public FMassFragment
 	FVector Velocity = FVector::ZeroVector;
 	FVector DesiredVelocity = FVector::ZeroVector;
 	FVector DesiredDelta = FVector::ZeroVector;
-	float Radius = 34.0f;
-	float HalfHeight = 88.0f;
 	float Acceleration = 3200.0f;
 	float BrakingDeceleration = 4200.0f;
 	float GroundTraceDepth = 100.0f;

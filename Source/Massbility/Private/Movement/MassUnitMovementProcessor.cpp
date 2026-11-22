@@ -8,6 +8,7 @@
 #include "Mass/EntityFragments.h"
 #include "MassExecutionContext.h"
 #include "MassMovementFragments.h"
+#include "Shape/MassUnitShapeFragments.h"
 #include "Engine/World.h"
 
 UMassUnitMovementProcessor::UMassUnitMovementProcessor() : MovementQuery(*this)
@@ -31,6 +32,7 @@ void UMassUnitMovementProcessor::ConfigureQueries(const TSharedRef<FMassEntityMa
 	MovementQuery.AddRequirement<FMassStateFragment>(EMassFragmentAccess::ReadOnly);
 	MovementQuery.AddRequirement<FMassForcedMovementFragment>(EMassFragmentAccess::ReadWrite);
 	MovementQuery.AddRequirement<FMassUnitMovementFragment>(EMassFragmentAccess::ReadWrite);
+	MovementQuery.AddRequirement<FMassUnitMovementShapeFragment>(EMassFragmentAccess::ReadOnly);
 	MovementQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite);
 	MovementQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite);
 	MovementQuery.AddTagRequirement<FMassCustomMovementTag>(EMassFragmentPresence::All);
@@ -53,6 +55,7 @@ void UMassUnitMovementProcessor::Execute(FMassEntityManager& EntityManager, FMas
 		const TConstArrayView<FMassStateFragment> States = Chunk.GetFragmentView<FMassStateFragment>();
 		TArrayView<FMassForcedMovementFragment> ForcedStates = Chunk.GetMutableFragmentView<FMassForcedMovementFragment>();
 		TArrayView<FMassUnitMovementFragment> Movements = Chunk.GetMutableFragmentView<FMassUnitMovementFragment>();
+		const TConstArrayView<FMassUnitMovementShapeFragment> Shapes = Chunk.GetFragmentView<FMassUnitMovementShapeFragment>();
 		TArrayView<FMassVelocityFragment> Velocities = Chunk.GetMutableFragmentView<FMassVelocityFragment>();
 		TArrayView<FTransformFragment> Transforms = Chunk.GetMutableFragmentView<FTransformFragment>();
 		for (FMassExecutionContext::FEntityIterator It = Chunk.CreateEntityIterator(); It; ++It)
@@ -76,13 +79,14 @@ void UMassUnitMovementProcessor::Execute(FMassEntityManager& EntityManager, FMas
 			FMassMovementResolveParams Params;
 			Params.Entity = Entity;
 			Params.CurrentLocation = Start;
+			Params.CurrentRotation = Transforms[It].GetTransform().GetRotation();
 			Params.DesiredDelta = Delta;
 			Params.CollisionPolicy = bForced ? ForcedState.CollisionPolicy : EMassForcedMovementCollisionPolicy::Slide;
 			FMassMovementResolveResult Result;
 			if (!Forced->MovementAdapter
 				|| !Forced->MovementAdapter->ResolveMovement(Params, Result))
 			{
-				Result = MassUnitMovementCollision::Resolve(*World, Params, Movement);
+				Result = MassUnitMovementCollision::Resolve(*World, Params, Movement, Shapes[It].Shape);
 			}
 			if (Result.AppliedDelta.ContainsNaN())
 			{

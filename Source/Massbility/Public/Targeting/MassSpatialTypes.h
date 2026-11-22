@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Core/MassTypes.h"
 #include "Mass/EntityHandle.h"
+#include "Shape/MassUnitShapeFragments.h"
 
 struct MASSBILITY_API FMassSpatialEntry
 {
@@ -12,8 +13,7 @@ struct MASSBILITY_API FMassSpatialEntry
 	FMassEntityHandle Entity;
 	// 使用 2D 平面位置；Z 轴不参与当前目标距离计算。
 	FVector Location = FVector::ZeroVector;
-	float HitRadius = 0.0f;
-	float HitHalfHeight = 0.0f;
+	FMassUnitShapeData HitShape;
 	// 查询阶段用它做 Required/Blocked Tag 过滤，避免访问实体 Fragment。
 	FMassTagMask RuntimeTags;
 	int32 NextEntry = INDEX_NONE;

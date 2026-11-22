@@ -6,6 +6,7 @@
 #include "Mass/EntityFragments.h"
 #include "MassExecutionContext.h"
 #include "MassMovementFragments.h"
+#include "Shape/MassUnitShapeFragments.h"
 #include "Engine/World.h"
 
 UMassUnitGroundMovementProcessor::UMassUnitGroundMovementProcessor() : EntityQuery(*this)
@@ -22,6 +23,7 @@ void UMassUnitGroundMovementProcessor::ConfigureQueries(const TSharedRef<FMassEn
 	EntityQuery.AddRequirement<FMassUnitMovementFragment>(EMassFragmentAccess::ReadWrite);
 	EntityQuery.AddRequirement<FMassVitalFragment>(EMassFragmentAccess::ReadOnly);
 	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
+	EntityQuery.AddRequirement<FMassUnitMovementShapeFragment>(EMassFragmentAccess::ReadOnly);
 	EntityQuery.AddRequirement<FMassDesiredMovementFragment>(EMassFragmentAccess::ReadOnly);
 	EntityQuery.AddTagRequirement<FMassUnitGroundMovementTag>(EMassFragmentPresence::All);
 }
@@ -40,6 +42,7 @@ void UMassUnitGroundMovementProcessor::Execute(FMassEntityManager& EntityManager
 		TArrayView<FMassUnitMovementFragment> Movements = Chunk.GetMutableFragmentView<FMassUnitMovementFragment>();
 		const TConstArrayView<FMassVitalFragment> Vitals = Chunk.GetFragmentView<FMassVitalFragment>();
 		const TConstArrayView<FTransformFragment> Transforms = Chunk.GetFragmentView<FTransformFragment>();
+		const TConstArrayView<FMassUnitMovementShapeFragment> Shapes = Chunk.GetFragmentView<FMassUnitMovementShapeFragment>();
 		const TConstArrayView<FMassDesiredMovementFragment> Inputs = Chunk.GetFragmentView<FMassDesiredMovementFragment>();
 		for (FMassExecutionContext::FEntityIterator It = Chunk.CreateEntityIterator(); It; ++It)
 		{
@@ -52,7 +55,10 @@ void UMassUnitGroundMovementProcessor::Execute(FMassEntityManager& EntityManager
 			const FVector Location = Transforms[It].GetTransform().GetLocation();
 			const FVector Predicted = Location + Next * Dt;
 			FVector Ground;
-			const bool bGround = MassUnitMovementCollision::FindGround(*World, Predicted, Movement, Ground);
+			FTransform PredictedTransform = Transforms[It].GetTransform();
+			PredictedTransform.SetLocation(Predicted);
+			const bool bGround = MassUnitMovementCollision::FindGround(*World, PredictedTransform,
+				Movement, Shapes[It].Shape, Ground);
 			const float DeltaZ = bGround ? Ground.Z - Location.Z : (Movement.Velocity.Z - 980.0f * Dt) * Dt;
 			Movement.DesiredDelta = Next * Dt + FVector(0, 0, DeltaZ);
 		}

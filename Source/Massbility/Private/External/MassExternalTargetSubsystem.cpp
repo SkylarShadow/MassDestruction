@@ -8,7 +8,7 @@
 #include "Entity/MassFragments.h"
 #include "External/MassExternalTargetFragments.h"
 #include "Mass/EntityFragments.h"
-#include "Targeting/MassUnitHitShapeFragment.h"
+#include "Shape/MassUnitShapeFragments.h"
 #include "MassEntityManager.h"
 #include "MassEntitySubsystem.h"
 #include "MassEntityView.h"
@@ -161,9 +161,13 @@ bool UMassExternalTargetSubsystem::UpdateExternalTarget(const FMassExternalTarge
 	Transform->SetTransform(Snapshot.Transform);
 	if (FMassUnitHitShapeFragment* HitShape = EntityManager.GetFragmentDataPtr<FMassUnitHitShapeFragment>(ProxyEntity))
 	{
-		HitShape->Radius = FMath::Max(0.0f, Snapshot.HitRadius);
-		HitShape->HalfHeight = FMath::Max(HitShape->Radius, Snapshot.HitHalfHeight);
-		HitShape->bEnabled = Snapshot.HitRadius > 0.0f;
+		HitShape->Shape = {};
+		if (Snapshot.HitRadius > 0.0f)
+		{
+			HitShape->Shape.Kind = EMassUnitShapeKind::Capsule;
+			HitShape->Shape.Radius = Snapshot.HitRadius;
+			HitShape->Shape.HalfHeight = FMath::Max(Snapshot.HitRadius, Snapshot.HitHalfHeight);
+		}
 	}
 	MassSubsystem->RebuildRuntimeTags(ProxyEntity);
 	++Stats.SnapshotUpdates;

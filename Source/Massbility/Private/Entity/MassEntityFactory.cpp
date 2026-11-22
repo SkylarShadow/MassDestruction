@@ -14,7 +14,8 @@
 #include "MassEntityView.h"
 #include "MassMovementFragments.h"
 #include "Mass/EntityFragments.h"
-#include "Targeting/MassUnitHitShapeFragment.h"
+#include "Shape/MassUnitShapeFragments.h"
+#include "Shape/MassUnitShapeTrait.h"
 #include "Movement/MassUnitMovementFragments.h"
 #include "Movement/MassUnitMovementTrait.h"
 
@@ -101,13 +102,10 @@ FMassEntityHandle FMassEntityFactory::Create(UMassRuntimeSubsystem& Subsystem,
 			Subsystem.GetSimulationClock().GetCurrentTick()
 			+ static_cast<uint32>(Entity.Index) % Subsystem.GetTargetRefreshTicks();
 		EntityView.GetFragmentData<FTransformFragment>().SetTransform(Transform);
-		FMassUnitHitShapeFragment& HitShape = EntityView.GetFragmentData<FMassUnitHitShapeFragment>();
-		HitShape.Radius = FMath::Max(0.0f, UnitDefinition.GetHitRadius());
-		HitShape.HalfHeight = FMath::Max(HitShape.Radius, UnitDefinition.GetHitHalfHeight());
-		HitShape.bEnabled = HitShape.Radius > 0.0f;
-		FMassUnitMovementFragment& Movement = EntityView.GetFragmentData<FMassUnitMovementFragment>();
-		Movement.Radius = HitShape.Radius;
-		Movement.HalfHeight = HitShape.HalfHeight;
+		EntityView.GetFragmentData<FMassUnitHitShapeFragment>().Shape = UnitDefinition.GetHitShape()
+			? UnitDefinition.GetHitShape()->CompileShape() : FMassUnitShapeData{};
+		EntityView.GetFragmentData<FMassUnitMovementShapeFragment>().Shape = UnitDefinition.GetMovementShape()
+			? UnitDefinition.GetMovementShape()->CompileShape() : FMassUnitShapeData{};
 	}
 	if (const UMassUnitMovementTrait* MovementTrait = UnitDefinition.GetMovementTrait())
 	{

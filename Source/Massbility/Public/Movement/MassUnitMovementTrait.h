@@ -19,12 +19,6 @@ public:
 	virtual void InitializeEntity(FMassEntityManager& EntityManager, FMassEntityHandle Entity,
 		FMassUnitMovementFragment& Movement) const;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Movement|Shape")
-	bool bOverrideMovementShape = false;
-	UPROPERTY(EditDefaultsOnly, Category = "Movement|Shape", meta = (EditCondition = "bOverrideMovementShape", ClampMin = "0"))
-	float MovementRadius = 34.0f;
-	UPROPERTY(EditDefaultsOnly, Category = "Movement|Shape", meta = (EditCondition = "bOverrideMovementShape", ClampMin = "0"))
-	float MovementHalfHeight = 88.0f;
 	UPROPERTY(EditDefaultsOnly, Category = "Movement|Speed", meta = (ClampMin = "0"))
 	float Acceleration = 3200.0f;
 	UPROPERTY(EditDefaultsOnly, Category = "Movement|Speed", meta = (ClampMin = "0"))

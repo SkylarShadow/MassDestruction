@@ -1,9 +1,27 @@
 #include "Movement/MassUnitMovementCollision.h"
 #include "Movement/MassUnitMovementFragments.h"
+#include "Shape/MassUnitShapeFragments.h"
 #include "Engine/World.h"
 
+namespace
+{
+	bool TraceMovement(UWorld& World, const FVector& Start, const FVector& End,
+		const FQuat& Rotation, const FMassUnitShapeData& Shape, ECollisionChannel Channel,
+		const FCollisionQueryParams& Query, FHitResult& OutHit)
+	{
+		if (Shape.Kind == EMassUnitShapeKind::Point)
+		{
+			return World.LineTraceSingleByChannel(OutHit, Start, End, Channel, Query);
+		}
+		const FCollisionShape Capsule = FCollisionShape::MakeCapsule(
+			FMath::Max(1.0f, Shape.Radius), FMath::Max(1.0f, Shape.Radius, Shape.HalfHeight));
+		return World.SweepSingleByChannel(OutHit, Start, End, Rotation, Channel, Capsule, Query);
+	}
+}
+
 FMassMovementResolveResult MassUnitMovementCollision::Resolve(UWorld& World,
-	const FMassMovementResolveParams& Params, const FMassUnitMovementFragment& Movement)
+	const FMassMovementResolveParams& Params, const FMassUnitMovementFragment& Movement,
+	const FMassUnitShapeData& Shape)
 {
 	FMassMovementResolveResult Result;
 	if (Params.DesiredDelta.ContainsNaN())
@@ -18,14 +36,13 @@ FMassMovementResolveResult MassUnitMovementCollision::Resolve(UWorld& World,
 		Result.AppliedDelta = Params.DesiredDelta;
 		return Result;
 	}
-	const FCollisionShape Shape = FCollisionShape::MakeCapsule(
-		FMath::Max(1.0f, Movement.Radius), FMath::Max(1.0f, Movement.Radius, Movement.HalfHeight));
-	const FVector Start = Params.CurrentLocation;
+	const FVector ShapeOffset = Params.CurrentRotation.RotateVector(Shape.LocalOffset);
+	const FVector Start = Params.CurrentLocation + ShapeOffset;
 	const FVector End = Start + Params.DesiredDelta;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(MassUnitMovement), false);
 	FHitResult Hit;
-	if (!World.SweepSingleByChannel(Hit, Start, End, FQuat::Identity,
-		Movement.WorldCollisionChannel.GetValue(), Shape, Query) || !Hit.bBlockingHit)
+	if (!TraceMovement(World, Start, End, Params.CurrentRotation, Shape,
+		Movement.WorldCollisionChannel.GetValue(), Query, Hit) || !Hit.bBlockingHit)
 	{
 		Result.AppliedDelta = Params.DesiredDelta;
 		return Result;
@@ -43,8 +60,8 @@ FMassMovementResolveResult MassUnitMovementCollision::Resolve(UWorld& World,
 	{
 		FHitResult SlideHit;
 		const FVector SlideStart = Start + Result.AppliedDelta;
-		if (World.SweepSingleByChannel(SlideHit, SlideStart, SlideStart + Slide,
-			FQuat::Identity, Movement.WorldCollisionChannel.GetValue(), Shape, Query) && SlideHit.bBlockingHit)
+		if (TraceMovement(World, SlideStart, SlideStart + Slide, Params.CurrentRotation,
+			Shape, Movement.WorldCollisionChannel.GetValue(), Query, SlideHit) && SlideHit.bBlockingHit)
 		{
 			Result.AppliedDelta += Slide * FMath::Clamp(SlideHit.Time - 0.001f, 0.0f, 1.0f);
 		}
@@ -60,18 +77,23 @@ FMassMovementResolveResult MassUnitMovementCollision::Resolve(UWorld& World,
 	return Result;
 }
 
-bool MassUnitMovementCollision::FindGround(UWorld& World, const FVector& Location,
-	const FMassUnitMovementFragment& Movement, FVector& OutGroundLocation)
+bool MassUnitMovementCollision::FindGround(UWorld& World, const FTransform& Transform,
+	const FMassUnitMovementFragment& Movement, const FMassUnitShapeData& Shape,
+	FVector& OutGroundLocation)
 {
 	FHitResult Hit;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(MassUnitGround), false);
-	const FVector Start = Location + FVector(0, 0, Movement.HalfHeight);
-	const FVector End = Location - FVector(0, 0, Movement.GroundTraceDepth + Movement.HalfHeight);
+	const FVector ShapeCenter = Transform.GetLocation() + Transform.GetRotation().RotateVector(Shape.LocalOffset);
+	const float GroundOffset = Shape.GroundOffset();
+	// Start slightly above a point resting exactly on the surface so the trace can still find it.
+	const FVector Start = ShapeCenter + FVector(0, 0, GroundOffset + 2.0f);
+	const FVector End = ShapeCenter - FVector(0, 0, Movement.GroundTraceDepth + GroundOffset);
 	if (!World.LineTraceSingleByChannel(Hit, Start, End,
 		Movement.WorldCollisionChannel.GetValue(), Query) || !Hit.bBlockingHit)
 	{
 		return false;
 	}
-	OutGroundLocation = FVector(Location.X, Location.Y, Hit.ImpactPoint.Z + Movement.HalfHeight);
+	OutGroundLocation = FVector(Transform.GetLocation().X, Transform.GetLocation().Y,
+		Hit.ImpactPoint.Z + GroundOffset - Transform.GetRotation().RotateVector(Shape.LocalOffset).Z);
 	return true;
 }

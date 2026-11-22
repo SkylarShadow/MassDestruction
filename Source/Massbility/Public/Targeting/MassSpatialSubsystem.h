@@ -23,7 +23,7 @@ public:
 	void BeginBuild(float InCellSize);
 	// 将一个可被选中的 Mass 实体加入当前快照。
 	void Add(FMassEntityHandle Entity, const FVector& Location, int16 TeamId, const FMassTagMask& RuntimeTags,
-		float HitRadius, float HitHalfHeight);
+		const FMassUnitShapeData& HitShape);
 	/** Sweep a sphere against query-only upright capsules. Radius 0 is a raycast. */
 	bool SweepHitShapes(const FVector& Start, const FVector& End, float Radius,
 		FMassEntityHandle IgnoredEntity, FMassSpatialHit& OutHit) const;

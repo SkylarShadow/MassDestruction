@@ -101,15 +101,17 @@ void UMassSpatialSubsystem::Tick(const float DeltaTime)
 	int32 Drawn = 0;
 	for (const FMassSpatialEntry& Entry : Entries)
 	{
-		if (Entry.HitRadius > 0.0f)
+		if (Entry.HitShape.Kind == EMassUnitShapeKind::Capsule)
 		{
-			DrawDebugCapsule(World, Entry.Location, Entry.HitHalfHeight, Entry.HitRadius,
+			DrawDebugCapsule(World, Entry.Location, Entry.HitShape.HalfHeight, Entry.HitShape.Radius,
 				FQuat::Identity, FColor::Cyan, false, 0.0f, 0, 1.0f);
-			if (++Drawn >= MaxDebugHitShapes)
-			{
-				break;
-			}
 		}
+		else
+		{
+			DrawDebugSphere(World, Entry.Location, FMath::Max(1.0f, Entry.HitShape.HitTolerance),
+				8, FColor::Cyan, false, 0.0f, 0, 1.0f);
+		}
+		if (++Drawn >= MaxDebugHitShapes) break;
 	}
 #endif
 }
@@ -187,14 +189,17 @@ bool UMassSpatialSubsystem::SweepHitShapes(const FVector& Start, const FVector& 
 			{
 				const FMassSpatialEntry& Entry = Entries[Index];
 				++Stats.CandidatesTested;
-				if (Entry.Entity == IgnoredEntity || Entry.HitRadius <= 0.0f)
+				if (Entry.Entity == IgnoredEntity)
 				{
 					continue;
 				}
 				float Time;
 				FVector Normal;
-				if (SweepUprightCapsule(Start, Delta, Entry.Location, Entry.HitRadius + Radius,
-					Entry.HitHalfHeight - Entry.HitRadius, Time, Normal) && Time < OutHit.Time)
+				const float ShapeRadius = Entry.HitShape.QueryRadius();
+				const float AxisHalfLength = Entry.HitShape.Kind == EMassUnitShapeKind::Capsule
+					? FMath::Max(0.0f, Entry.HitShape.HalfHeight - Entry.HitShape.Radius) : 0.0f;
+				if (SweepUprightCapsule(Start, Delta, Entry.Location, ShapeRadius + Radius,
+					AxisHalfLength, Time, Normal) && Time < OutHit.Time)
 				{
 					OutHit.Entity = Entry.Entity;
 					OutHit.Time = Time;
@@ -209,7 +214,7 @@ bool UMassSpatialSubsystem::SweepHitShapes(const FVector& Start, const FVector& 
 }
 
 void UMassSpatialSubsystem::Add(const FMassEntityHandle Entity, const FVector& Location, const int16 TeamId,
-	const FMassTagMask& RuntimeTags, const float HitRadius, const float HitHalfHeight)
+	const FMassTagMask& RuntimeTags, const FMassUnitShapeData& HitShape)
 {
 	if (!Entity.IsSet())
 	{
@@ -227,9 +232,8 @@ void UMassSpatialSubsystem::Add(const FMassEntityHandle Entity, const FVector& L
 	Entry.Location = Location;
 	Entry.TeamId = TeamId;
 	Entry.RuntimeTags = RuntimeTags;
-	Entry.HitRadius = FMath::Max(0.0f, HitRadius);
-	Entry.HitHalfHeight = FMath::Max(Entry.HitRadius, HitHalfHeight);
-	MaxHitRadius = FMath::Max(MaxHitRadius, Entry.HitRadius);
+	Entry.HitShape = HitShape;
+	MaxHitRadius = FMath::Max(MaxHitRadius, HitShape.QueryRadius());
 	Entry.NextEntry = Buckets[BucketIndex].FirstEntry;
 	Buckets[BucketIndex].FirstEntry = Entries.Num() - 1;
 	Stats.Entries = static_cast<uint32>(Entries.Num());

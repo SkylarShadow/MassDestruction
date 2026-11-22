@@ -15,9 +15,11 @@ MoveSpeed is the speed cap. The Mass movement and velocity fragments are kept
 for compatibility with steering and avoidance input, while
 `FMassCustomMovementTag` excludes the engine's default position writer.
 
-The movement capsule is separate from the query-only weapon hit capsule. Its
-spawn defaults come from HitRadius and HitHalfHeight; the trait can override
-them. No Chaos body is created for a Mass unit.
+MovementShape and HitShape are independently selected instanced shape traits
+on the unit definition. A missing trait compiles to Point. Point movement uses
+a line trace against world geometry; Point hit queries use a 1 cm tolerance by
+default. Capsule movement uses a world sweep; Capsule hit queries use the
+query-only spatial index. Neither creates a Chaos body for a Mass unit.
 
 ## Tick order
 

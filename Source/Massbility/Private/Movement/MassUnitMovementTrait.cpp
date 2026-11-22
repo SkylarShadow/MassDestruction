@@ -5,11 +5,6 @@
 void UMassUnitMovementTrait::InitializeEntity(FMassEntityManager& EntityManager,
 	FMassEntityHandle Entity, FMassUnitMovementFragment& Movement) const
 {
-	if (bOverrideMovementShape)
-	{
-		Movement.Radius = FMath::Max(0.0f, MovementRadius);
-		Movement.HalfHeight = FMath::Max(Movement.Radius, MovementHalfHeight);
-	}
 	Movement.Acceleration = FMath::Max(0.0f, Acceleration);
 	Movement.BrakingDeceleration = FMath::Max(0.0f, BrakingDeceleration);
 	Movement.WorldCollisionChannel = WorldCollisionChannel;

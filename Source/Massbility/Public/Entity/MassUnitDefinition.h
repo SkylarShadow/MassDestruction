@@ -11,6 +11,7 @@
 
 class UMassAbilityDefinition;
 class UMassUnitMovementTrait;
+class UMassUnitShapeTrait;
 
 USTRUCT(BlueprintType)
 struct FMassAttributeInitialValue
@@ -37,8 +38,8 @@ public:
 	float GetInitialMaxHealth() const { return InitialMaxHealth; }
 	float GetInitialMoveSpeed() const { return InitialMoveSpeed; }
 	const UMassUnitMovementTrait* GetMovementTrait() const { return MovementTrait; }
-	float GetHitRadius() const { return HitRadius; }
-	float GetHitHalfHeight() const { return HitHalfHeight; }
+	const UMassUnitShapeTrait* GetMovementShape() const { return MovementShape; }
+	const UMassUnitShapeTrait* GetHitShape() const { return HitShape; }
 	int32 GetTeamId() const { return TeamId; }
 	const FGameplayTagContainer& GetInitialRuntimeTags() const { return InitialRuntimeTags; }
 	const TArray<TObjectPtr<UMassAbilityDefinition>>& GetAbilities() const { return Abilities; }
@@ -63,19 +64,20 @@ private:
 	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitMovementTrait> MovementTrait;
 
-	/** Upright capsule used by query-based weapon hits. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Hit Shape", meta = (ClampMin = "0.0", AllowPrivateAccess = "true"))
-	float HitRadius = 34.0f;
+	/** Null selects the default point shape. Independent of the weapon hit shape. */
+	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Shape", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMassUnitShapeTrait> MovementShape;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Hit Shape", meta = (ClampMin = "0.0", AllowPrivateAccess = "true"))
-	float HitHalfHeight = 88.0f;
+	/** Null selects the default point shape with a 1 cm hit tolerance. */
+	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Shape", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMassUnitShapeTrait> HitShape;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Unit", meta = (AllowPrivateAccess = "true"))
 	int32 TeamId = 0;   //TODO: 要不要移出，或者单独分一个fragment
 
 	/** Author-time tags. The entity receives only the compiled mask at spawn. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Tags", meta = (AllowPrivateAccess = "true"))
-	FGameplayTagContainer InitialRuntimeTags; //单位出生时具备的玩法 Tag
+	FGameplayTagContainer InitialRuntimeTags; //单位出生时具备的Tag，可以填 敌人类型之类的
 
 	/** Ordered ability slots. Phase 3 supports at most four entries per unit. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Abilities", meta = (AllowPrivateAccess = "true"))

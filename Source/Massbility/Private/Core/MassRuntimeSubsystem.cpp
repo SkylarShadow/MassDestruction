@@ -15,7 +15,7 @@
 #include "Mass/EntityFragments.h"
 #include "Movement/MassForcedMovementFragments.h"
 #include "Movement/MassUnitMovementFragments.h"
-#include "Targeting/MassUnitHitShapeFragment.h"
+#include "Shape/MassUnitShapeFragments.h"
 
 void UMassRuntimeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -458,6 +458,7 @@ FMassArchetypeHandle UMassRuntimeSubsystem::GetOrCreateUnitArchetype()
 			FMassAbilityFragment::StaticStruct(),
 			FMassTargetFragment::StaticStruct(),
 			FMassUnitHitShapeFragment::StaticStruct(),
+			FMassUnitMovementShapeFragment::StaticStruct(),
 			FMassForcedMovementFragment::StaticStruct(),
 			FMassUnitMovementFragment::StaticStruct(),
 			FMassDesiredMovementFragment::StaticStruct(),
