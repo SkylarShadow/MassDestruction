@@ -8,7 +8,6 @@
 
 #include "MassRuntimeSettings.generated.h"
 
-class UMassRuntimeTagCatalog;
 class UMassStateTagMapping;
 
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Massbility"))
@@ -19,8 +18,18 @@ class MASSBILITY_API UMassRuntimeSettings : public UDeveloperSettings
 public:
 	virtual FName GetCategoryName() const override;
 
+#if WITH_EDITOR
+	/** Set by the editor's whole-project pre-PIE validation; never serialized. */
+	static bool bEditorRuntimeTagValidationFailed;
+#endif
+
+	/** Final tag list. Generate previews changes; Validate shows compiled bit indices and source assets. */
 	UPROPERTY(Config, EditAnywhere, Category = "Massbility|Tags")
-	TSoftObjectPtr<UMassRuntimeTagCatalog> RuntimeTagCatalog; //把GameplayTag 编译成运行时使用的紧凑 Tag Mask/ID
+	TArray<FGameplayTag> RuntimeTags;
+
+	/** Explicit exact child -> parent substitutions. Children must be absent from the compiled catalog. */
+	UPROPERTY(Config, EditAnywhere, Category = "Massbility|Tags")
+	TMap<FGameplayTag, FGameplayTag> RuntimeTagParentOverrides;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Massbility|Tags")
 	TSoftObjectPtr<UMassStateTagMapping> StateTagMapping; //把项目 GameplayTag 映射到内部状态，例如死亡、不可被选中、能力阻断之类的

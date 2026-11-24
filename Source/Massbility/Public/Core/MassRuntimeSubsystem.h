@@ -17,7 +17,6 @@
 class UMassEntitySubsystem;
 class UMassEffectSubsystem;
 class UMassDeathProcessor;
-class UMassRuntimeTagCatalog;
 class UMassStateTagMapping;
 class UMassUnitDefinition;
 struct FMassEntityFactory;
@@ -79,8 +78,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMassEntitySubsystem> EntitySubsystem;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UMassRuntimeTagCatalog> RuntimeTagCatalogAsset;
+	bool bSettingsValid = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMassStateTagMapping> StateTagMappingAsset;

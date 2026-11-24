@@ -27,7 +27,12 @@ void UMassRuntimeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		return;
 	}
 
-	CompileSettings();
+	bSettingsValid = CompileSettings();
+	if (!bSettingsValid)
+	{
+		RuntimeTagCatalog = {};
+		UE_LOG(LogMassbility, Error, TEXT("Massbility settings validation failed; unit creation is disabled. Use Validate in Project Settings > Massbility."));
+	}
 	const UMassRuntimeSettings* Settings = GetDefault<UMassRuntimeSettings>();
 	SimulationClock.Initialize(GetWorld(), Settings ? Settings->SimulationTicksPerSecond : 20);
 	const int32 TargetingRate = Settings ? FMath::Clamp(Settings->TargetingTicksPerSecond, 1, 60) : 10;
@@ -47,7 +52,7 @@ void UMassRuntimeSubsystem::Deinitialize()
 	LayoutIds.Reset();
 	RuntimeTagCatalog = {};
 	StateTagMappingAsset = nullptr;
-	RuntimeTagCatalogAsset = nullptr;
+	bSettingsValid = false;
 	EntitySubsystem = nullptr;
 	Super::Deinitialize();
 }
@@ -243,6 +248,12 @@ bool UMassRuntimeSubsystem::HasRuntimeTags(const FMassEntityHandle Entity, const
 // 编译运行时设置并建立全局 Tag、状态和属性索引
 bool UMassRuntimeSubsystem::CompileSettings()
 {
+#if WITH_EDITOR
+	if (GetWorld()->WorldType == EWorldType::PIE && UMassRuntimeSettings::bEditorRuntimeTagValidationFailed)
+	{
+		return false;
+	}
+#endif
 	const UMassRuntimeSettings* Settings = GetDefault<UMassRuntimeSettings>();
 	VitalAttributeTags[static_cast<uint8>(EMassVitalAttribute::Health)] = Settings ? Settings->HealthAttributeTag : FGameplayTag();
 	VitalAttributeTags[static_cast<uint8>(EMassVitalAttribute::MaxHealth)] = Settings ? Settings->MaxHealthAttributeTag : FGameplayTag();
@@ -264,18 +275,21 @@ bool UMassRuntimeSubsystem::CompileSettings()
 		}
 	}
 	// 资产只在 World 初始化时同步加载；运行时实体不再读取 Data Asset。
-	RuntimeTagCatalogAsset = Settings ? Settings->RuntimeTagCatalog.LoadSynchronous() : nullptr;
 	StateTagMappingAsset = Settings ? Settings->StateTagMapping.LoadSynchronous() : nullptr;
-	if (!RuntimeTagCatalogAsset)
+	if (Settings && !Settings->StateTagMapping.IsNull() && !StateTagMappingAsset)
 	{
-		UE_LOG(LogMassbility, Warning, TEXT("No RuntimeTagCatalog is configured. Mass unit creation is unavailable until one is assigned in Project Settings."));
+		UE_LOG(LogMassbility, Error, TEXT("Could not load configured StateTagMapping '%s'."), *Settings->StateTagMapping.ToString());
+		return false;
+	}
+	if (!Settings)
+	{
 		return false;
 	}
 
 	FString Error;
-	if (!RuntimeTagCatalog.Compile(RuntimeTagCatalogAsset->GetRuntimeTags(), Error))
+	if (!RuntimeTagCatalog.Compile(Settings->RuntimeTags, Error, Settings->RuntimeTagParentOverrides))
 	{
-		UE_LOG(LogMassbility, Error, TEXT("Failed to compile runtime tag catalog '%s': %s"), *RuntimeTagCatalogAsset->GetPathName(), *Error);
+		UE_LOG(LogMassbility, Error, TEXT("Invalid Massbility Runtime Tags settings: %s"), *Error);
 		return false;
 	}
 

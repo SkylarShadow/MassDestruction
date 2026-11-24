@@ -26,6 +26,11 @@
 	],
 	"Modules": [
 		{
+			"Name": "MassbilityEditor",
+			"Type": "Editor",
+			"LoadingPhase": "PostEngineInit"
+		},
+		{
 			"Name": "MassDestruction",
 			"Type": "Runtime",
 			"LoadingPhase": "Default"

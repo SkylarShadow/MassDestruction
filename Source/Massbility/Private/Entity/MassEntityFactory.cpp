@@ -25,6 +25,11 @@ FMassEntityHandle FMassEntityFactory::Create(UMassRuntimeSubsystem& Subsystem,
 	const UMassUnitDefinition& UnitDefinition, const FTransform& Transform, const int16 TeamIdOverride,
 	const bool bGrantAbilities)
 {
+	if (!Subsystem.bSettingsValid)
+	{
+		UE_LOG(LogMassbility, Error, TEXT("Cannot create '%s': Massbility settings validation failed at world initialization."), *UnitDefinition.GetPathName());
+		return {};
+	}
 	// 先注册单位相关运行时数据，再创建实体并初始化所有基础 Fragment。
 	uint16 UnitDefinitionId = Massbility::InvalidId;
 	uint16 LayoutId = Massbility::InvalidId;
