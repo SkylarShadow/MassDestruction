@@ -22,6 +22,9 @@ struct FMassRuntimeTagScan
 class FMassRuntimeTagCatalogGenerator
 {
 public:
+    /** Resolve serialized class names before comparing with the supported classes/derived classes. */
+    static bool IsSupportedAssetClass(const FTopLevelAssetPath& AssetClassPath,
+        const TSet<FTopLevelAssetPath>& SupportedClasses);
     static FMassRuntimeTagScan Scan();
     static bool Generate(const UMassRuntimeSettings& Settings, const FMassRuntimeTagScan& Scan,
         TArray<FGameplayTag>& OutTags, FString& OutReport);

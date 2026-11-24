@@ -4,34 +4,6 @@
 
 #include "GameplayTagsManager.h"
 
-namespace
-{
-	void AddTagAndParents(const FGameplayTag Tag, TArray<FGameplayTag>& InOutTags)
-	{
-		if (!Tag.IsValid())
-		{
-			return;
-		}
-
-		FString TagName = Tag.ToString();
-		while (!TagName.IsEmpty())
-		{
-			const FGameplayTag CurrentTag = UGameplayTagsManager::Get().RequestGameplayTag(FName(*TagName), false);
-			if (CurrentTag.IsValid() && !InOutTags.Contains(CurrentTag))
-			{
-				InOutTags.Add(CurrentTag);
-			}
-
-			int32 SeparatorIndex = INDEX_NONE;
-			if (!TagName.FindLastChar(TEXT('.'), SeparatorIndex))
-			{
-				break;
-			}
-			TagName.LeftInline(SeparatorIndex, EAllowShrinking::No);
-		}
-	}
-}
-
 bool FMassCompiledRuntimeTagCatalog::Compile(const TArray<FGameplayTag>& InRuntimeTags, FString& OutError,
 	const TMap<FGameplayTag, FGameplayTag>& InParentOverrides)
 {
@@ -55,12 +27,12 @@ bool FMassCompiledRuntimeTagCatalog::Compile(const TArray<FGameplayTag>& InRunti
 			return false;
 		}
 		ExplicitTags.Add(Tag);
-		AddTagAndParents(Tag, TagsByIndex);
+		TagsByIndex.Add(Tag);
 	}
 
 	if (TagsByIndex.Num() > Massbility::MaxRuntimeTags)
 	{
-		OutError = FString::Printf(TEXT("Runtime tag catalog expands to %d tags, exceeding the maximum of %d."), TagsByIndex.Num(), Massbility::MaxRuntimeTags);
+		OutError = FString::Printf(TEXT("Runtime tag catalog contains %d tags, exceeding the maximum of %d."), TagsByIndex.Num(), Massbility::MaxRuntimeTags);
 		TagsByIndex.Reset();
 		return false;
 	}

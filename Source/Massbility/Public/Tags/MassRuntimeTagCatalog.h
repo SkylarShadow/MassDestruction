@@ -8,6 +8,7 @@
 
 struct MASSBILITY_API FMassCompiledRuntimeTagCatalog
 {
+	/** Assigns bits only to explicitly supplied tags; ancestors are never added implicitly. */
 	bool Compile(const TArray<FGameplayTag>& InRuntimeTags, FString& OutError,
 		const TMap<FGameplayTag, FGameplayTag>& InParentOverrides = {});
 	const TArray<FGameplayTag>& GetTagsByIndex() const { return TagsByIndex; }

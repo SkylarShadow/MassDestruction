@@ -10,14 +10,12 @@
 #include "MassArchetypeTypes.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "Tags/MassRuntimeTagCatalog.h"
-#include "Tags/MassStateTagMapping.h"
 
 #include "MassRuntimeSubsystem.generated.h"
 
 class UMassEntitySubsystem;
 class UMassEffectSubsystem;
 class UMassDeathProcessor;
-class UMassStateTagMapping;
 class UMassUnitDefinition;
 struct FMassEntityFactory;
 struct FMassAttributeAccess;
@@ -64,7 +62,7 @@ private:
 	friend class UMassEffectSubsystem;
 	friend class UMassDeathProcessor;
 
-	/** 读取 DeveloperSettings，并将资产数据编译为运行时可直接查询的结构。 */
+	/** 读取 DeveloperSettings，并将项目配置编译为运行时可直接查询的结构。 */
 	bool CompileSettings();
 	/** 编译单位属性配置并复用相同的布局。 */
 	bool RegisterLayout(const UMassUnitDefinition& UnitDefinition, uint16& OutLayoutId, FMassCompiledAttributeLayout& OutUnitLayout);
@@ -79,9 +77,6 @@ private:
 	TObjectPtr<UMassEntitySubsystem> EntitySubsystem;
 
 	bool bSettingsValid = false;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UMassStateTagMapping> StateTagMappingAsset;
 
 	/** 资产编译后的紧凑 Tag 表，热路径只引用其中的 bit。 */
 	FMassCompiledRuntimeTagCatalog RuntimeTagCatalog;

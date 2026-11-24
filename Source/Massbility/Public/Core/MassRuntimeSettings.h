@@ -3,12 +3,23 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/MassTypes.h"
 #include "Engine/DeveloperSettings.h"
 #include "GameplayTagContainer.h"
 
 #include "MassRuntimeSettings.generated.h"
 
-class UMassStateTagMapping;
+USTRUCT(BlueprintType)
+struct MASSBILITY_API FMassStateTagBinding
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Massbility|State")
+	EMassStateFlags StateFlag = EMassStateFlags::None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Massbility|State")
+	TArray<FGameplayTag> GrantedTags;
+};
 
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Massbility"))
 class MASSBILITY_API UMassRuntimeSettings : public UDeveloperSettings
@@ -31,8 +42,9 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Massbility|Tags")
 	TMap<FGameplayTag, FGameplayTag> RuntimeTagParentOverrides;
 
+	/** Project-wide state flag to gameplay tag bindings. */
 	UPROPERTY(Config, EditAnywhere, Category = "Massbility|Tags")
-	TSoftObjectPtr<UMassStateTagMapping> StateTagMapping; //把项目 GameplayTag 映射到内部状态，例如死亡、不可被选中、能力阻断之类的
+	TArray<FMassStateTagBinding> StateTagBindings;
 
 	/** Author tags that identify the three direct fields in FMassVitalFragment. */
     //把项目自己的 GameplayTag 映射到三个固定字段

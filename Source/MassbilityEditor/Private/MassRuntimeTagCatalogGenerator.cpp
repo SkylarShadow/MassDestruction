@@ -8,7 +8,7 @@
 #include "Interfaces/IPluginManager.h"
 #include "Misc/Paths.h"
 #include "Tags/MassRuntimeTagCatalog.h"
-#include "Tags/MassStateTagMapping.h"
+#include "UObject/CoreRedirects.h"
 #include "UObject/ICookInfo.h"
 
 namespace
@@ -32,17 +32,17 @@ namespace
         }
     }
 
-    void AppendMapping(FMassRuntimeTagScan& Scan, const UMassStateTagMapping& Mapping)
+    void AppendMapping(FMassRuntimeTagScan& Scan, const UMassRuntimeSettings& Settings)
     {
         int32 Index = 0;
-        for (const FMassStateTagBinding& Binding : Mapping.GetBindings())
+        for (const FMassStateTagBinding& Binding : Settings.StateTagBindings)
         {
             const uint32 Flag = static_cast<uint32>(Binding.StateFlag);
             if (Flag == 0 || (Flag & (Flag - 1)) != 0)
             {
-                Scan.Errors.Add(FString::Printf(TEXT("%s.Bindings[%d].StateFlag: expected a single nonzero state flag."), *Mapping.GetPathName(), Index));
+                Scan.Errors.Add(FString::Printf(TEXT("Project Settings.StateTagBindings[%d].StateFlag: expected a single nonzero state flag."), Index));
             }
-            Add(Scan, Binding.GrantedTags, FString::Printf(TEXT("%s.Bindings[%d].GrantedTags"), *Mapping.GetPathName(), Index++));
+            Add(Scan, Binding.GrantedTags, FString::Printf(TEXT("Project Settings.StateTagBindings[%d].GrantedTags"), Index++));
         }
     }
 
@@ -79,6 +79,39 @@ namespace
     }
 }
 
+bool FMassRuntimeTagCatalogGenerator::IsSupportedAssetClass(const FTopLevelAssetPath& AssetClassPath,
+    const TSet<FTopLevelAssetPath>& SupportedClasses)
+{
+    if (AssetClassPath.IsNull()) { return false; }
+    FCoreRedirectObjectName Current(AssetClassPath);
+    TSet<FCoreRedirectObjectName> VisitedNames;
+    TSet<const FCoreRedirect*> VisitedRules;
+    while (!VisitedNames.Contains(Current))
+    {
+        VisitedNames.Add(Current);
+        const FCoreRedirectObjectName Next = FCoreRedirects::GetRedirectedName(ECoreRedirectFlags::Type_Class, Current);
+        if (Next == Current)
+        {
+            return !Current.PackageName.IsNone() && !Current.ObjectName.IsNone()
+                && Current.OuterName.IsNone()
+                && SupportedClasses.Contains(FTopLevelAssetPath(Current.PackageName, Current.ObjectName));
+        }
+        // Follow chains without an arbitrary depth limit. Reusing only previously seen rules
+        // cannot make progress through a valid rename chain (including growing wildcard loops).
+        TArray<const FCoreRedirect*> MatchingRules;
+        FCoreRedirects::GetMatchingRedirects(ECoreRedirectFlags::Type_Class, Current, MatchingRules);
+        bool bHasNewRule = false;
+        for (const FCoreRedirect* Rule : MatchingRules)
+        {
+            bHasNewRule |= !VisitedRules.Contains(Rule);
+            VisitedRules.Add(Rule);
+        }
+        if (!bHasNewRule) { return false; }
+        Current = Next;
+    }
+    return false;
+}
+
 FMassRuntimeTagScan FMassRuntimeTagCatalogGenerator::Scan()
 {
     FMassRuntimeTagScan Result;
@@ -97,15 +130,32 @@ FMassRuntimeTagScan FMassRuntimeTagCatalogGenerator::Scan()
     Registry.ScanPathsSynchronous(Roots, true);
     FARFilter Filter;
     Filter.bRecursivePaths = true;
-    Filter.bRecursiveClasses = true;
     for (const FString& Root : Roots) { Filter.PackagePaths.Add(FName(*Root)); }
-    Filter.ClassPaths = {UMassUnitDefinition::StaticClass()->GetClassPathName(),
-        UMassAbilityDefinition::StaticClass()->GetClassPathName(), UMassEffectDefinition::StaticClass()->GetClassPathName(),
-        UMassStateTagMapping::StaticClass()->GetClassPathName()};
+    const TArray<FTopLevelAssetPath> BaseClasses = {UMassUnitDefinition::StaticClass()->GetClassPathName(),
+        UMassAbilityDefinition::StaticClass()->GetClassPathName(), UMassEffectDefinition::StaticClass()->GetClassPathName()};
+    TSet<FTopLevelAssetPath> SupportedClasses;
+    Registry.GetDerivedClassNames(BaseClasses, TSet<FTopLevelAssetPath>(), SupportedClasses);
+    for (const FTopLevelAssetPath& BaseClass : BaseClasses) { SupportedClasses.Add(BaseClass); }
+    // Query metadata without a class filter: an unsaved asset can still advertise an old class name.
+    // Resolve each distinct serialized class once, then load only matching assets. This is bounded
+    // by the actual registry contents rather than recursively expanding reverse redirects.
     TArray<FAssetData> Assets;
-    Registry.GetAssets(Filter, Assets);
+    if (!Registry.GetAssets(Filter, Assets))
+    {
+        Result.Errors.Add(TEXT("Could not query project assets from Asset Registry."));
+        return Result;
+    }
+    TMap<FTopLevelAssetPath, bool> ClassMatches;
+    Assets.RemoveAll([&](const FAssetData& Data)
+    {
+        bool* bMatches = ClassMatches.Find(Data.AssetClassPath);
+        if (!bMatches)
+        {
+            bMatches = &ClassMatches.Add(Data.AssetClassPath, IsSupportedAssetClass(Data.AssetClassPath, SupportedClasses));
+        }
+        return !*bMatches;
+    });
     Assets.Sort([](const FAssetData& A, const FAssetData& B) { return A.GetSoftObjectPath().ToString() < B.GetSoftObjectPath().ToString(); });
-    TSet<const UObject*> Visited;
     for (const FAssetData& Data : Assets)
     {
         UObject* Asset = Data.GetAsset();
@@ -114,7 +164,6 @@ FMassRuntimeTagScan FMassRuntimeTagCatalogGenerator::Scan()
             Result.Errors.Add(Data.GetSoftObjectPath().ToString() + TEXT(": could not load asset."));
             continue;
         }
-        Visited.Add(Asset);
         ++Result.AssetCount;
         const FString Path = Asset->GetPathName();
         if (const UMassUnitDefinition* Unit = Cast<UMassUnitDefinition>(Asset))
@@ -135,20 +184,12 @@ FMassRuntimeTagScan FMassRuntimeTagCatalogGenerator::Scan()
             Add(Result, Effect->GetGrantedTags(), Path + TEXT(".GrantedTags"));
             Add(Result, Effect->GetBlockedAbilityTags(), Path + TEXT(".BlockedAbilityTags"));
         }
-        else if (const UMassStateTagMapping* Mapping = Cast<UMassStateTagMapping>(Asset))
+        else
         {
-            AppendMapping(Result, *Mapping);
+            Result.Errors.Add(Path + TEXT(": loaded asset type does not match its supported registry class."));
         }
     }
-    const auto MappingPath = GetDefault<UMassRuntimeSettings>()->StateTagMapping;
-    if (!MappingPath.IsNull())
-    {
-        if (const UMassStateTagMapping* Mapping = MappingPath.LoadSynchronous())
-        {
-            if (!Visited.Contains(Mapping)) { ++Result.AssetCount; AppendMapping(Result, *Mapping); }
-        }
-        else { Result.Errors.Add(MappingPath.ToString() + TEXT(": configured StateTagMapping could not be loaded.")); }
-    }
+    AppendMapping(Result, *GetDefault<UMassRuntimeSettings>());
     return Result;
 }
 

@@ -2,6 +2,8 @@
 
 #include "Misc/AutomationTest.h"
 #include "Core/MassRuntimeSettings.h"
+#include "Entity/MassUnitDefinition.h"
+#include "UObject/CoreRedirects.h"
 #include "MassRuntimeTagCatalogGenerator.h"
 #include "Tags/MassRuntimeTagCatalog.h"
 
@@ -38,7 +40,18 @@ bool FMassRuntimeCatalogTest::RunTest(const FString&)
     const TArray<FGameplayTag> FirstOrder = Catalog.GetTagsByIndex();
     TestTrue(TEXT("Recompile reverse order"), Catalog.Compile({Child, Sibling}, Error));
     TestTrue(TEXT("Input order does not affect bits"), FirstOrder == Catalog.GetTagsByIndex());
-    TestTrue(TEXT("Parents included"), Catalog.GetTagsByIndex().Contains(Parent));
+    TestFalse(TEXT("Unused parents are not allocated"), Catalog.GetTagsByIndex().Contains(Parent));
+    TestEqual(TEXT("Only supplied tags consume bits"), Catalog.GetTagsByIndex().Num(), 2);
+    TestTrue(TEXT("Compile parent and child when both are explicitly used"), Catalog.Compile({Parent, Child}, Error));
+    TestTrue(TEXT("Child builds with explicitly used parent"), Catalog.BuildMask(TArray<FGameplayTag>{Child}, Mask, Error));
+    TestTrue(TEXT("Explicit parent condition builds"), Catalog.BuildMask(TArray<FGameplayTag>{Parent}, ParentMask, Error));
+    TestTrue(TEXT("Child still satisfies an explicitly used parent condition"), Mask.ContainsAll(ParentMask));
+    TestFalse(TEXT("Parent does not satisfy child condition"), ParentMask.ContainsAll(Mask));
+    FGameplayTagContainer ExternalTags;
+    ExternalTags.AddTag(Child);
+    FMassTagMask FilteredMask;
+    Catalog.BuildMaskFiltered(ExternalTags, FilteredMask);
+    TestTrue(TEXT("GAS projection preserves the same explicit parent bits"), FilteredMask.ContainsAll(Mask) && Mask.ContainsAll(FilteredMask));
     return true;
 }
 
@@ -58,9 +71,17 @@ bool FMassRuntimeGeneratorTest::RunTest(const FString&)
     TestFalse(TEXT("Missing settings tag fails validation"), FMassRuntimeTagCatalogGenerator::Validate(*Settings, Scan, Report));
     TestTrue(TEXT("Report names source field"), Report.Contains(TEXT("/Game/Test.InitialRuntimeTags")));
     TestTrue(TEXT("Generate succeeds"), FMassRuntimeTagCatalogGenerator::Generate(*Settings, Scan, Proposal, Report));
+    TestEqual(TEXT("Child-only asset generates one bit"), Proposal.Num(), 1);
+    TestTrue(TEXT("Generated tag is the exact asset tag"), Proposal.Contains(TAG_CatalogTestChild));
+    TestFalse(TEXT("Generate does not introduce unused parent"), Proposal.Contains(TAG_CatalogTestParent));
     TestTrue(TEXT("Preview does not modify settings"), Settings->RuntimeTags.IsEmpty());
     Settings->RuntimeTags = Proposal;
     TestTrue(TEXT("Accepted proposal validates"), FMassRuntimeTagCatalogGenerator::Validate(*Settings, Scan, Report));
+    Scan.Usages.Add({TAG_CatalogTestParent, TEXT("/Game/Other.RequiredTargetTags")});
+    TestTrue(TEXT("Explicit parent usage is collected"), FMassRuntimeTagCatalogGenerator::Generate(*Settings, Scan, Proposal, Report));
+    TestEqual(TEXT("Two actual usages produce two bits"), Proposal.Num(), 2);
+    TestTrue(TEXT("Used parent is retained"), Proposal.Contains(TAG_CatalogTestParent));
+    Scan.Usages.Pop();
     Settings->RuntimeTagParentOverrides.Add(TAG_CatalogTestChild, TAG_CatalogTestParent);
     TestTrue(TEXT("Generate respects explicit override"), FMassRuntimeTagCatalogGenerator::Generate(*Settings, Scan, Proposal, Report));
     TestFalse(TEXT("Overridden child does not consume bit"), Proposal.Contains(TAG_CatalogTestChild));
@@ -89,6 +110,42 @@ bool FMassRuntimeProjectScanTest::RunTest(const FString&)
         Preview->RuntimeTags = Proposal;
         TestTrue(TEXT("Proposal covers every scanned usage"), FMassRuntimeTagCatalogGenerator::Validate(*Preview, Scan, Report));
     }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMassRuntimeClassDiscoveryTest, "Massbility.RuntimeTags.ClassRedirectDiscovery",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMassRuntimeClassDiscoveryTest::RunTest(const FString&)
+{
+    const FTopLevelAssetPath CurrentClass = UMassUnitDefinition::StaticClass()->GetClassPathName();
+    const TSet<FTopLevelAssetPath> Supported{CurrentClass};
+    // Synthetic metadata/redirects, independent of any asset shipped by the host project.
+    const FString TestPackage = TEXT("/Script/MassTagDiscovery_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    const FTopLevelAssetPath OldClass(FName(*TestPackage), TEXT("OldDefinition"));
+    const FTopLevelAssetPath OlderClass(FName(*TestPackage), TEXT("OlderDefinition"));
+    const FTopLevelAssetPath UnrelatedClass(FName(*TestPackage), TEXT("UnrelatedDefinition"));
+    const FTopLevelAssetPath CycleA(FName(*TestPackage), TEXT("CycleA"));
+    const FTopLevelAssetPath CycleB(FName(*TestPackage), TEXT("CycleB"));
+    const FTopLevelAssetPath GrowingClass(FName(*TestPackage), TEXT("Growing"));
+    const TArray<FCoreRedirect> Redirects{
+        FCoreRedirect(ECoreRedirectFlags::Type_Class, OldClass.ToString(), CurrentClass.ToString()),
+        FCoreRedirect(ECoreRedirectFlags::Type_Class, OlderClass.ToString(), OldClass.ToString()),
+        FCoreRedirect(ECoreRedirectFlags::Type_Class, CycleA.ToString(), CycleB.ToString()),
+        FCoreRedirect(ECoreRedirectFlags::Type_Class, CycleB.ToString(), CycleA.ToString()),
+        FCoreRedirect(ECoreRedirectFlags::Type_Class | ECoreRedirectFlags::Option_MatchPrefix,
+            GrowingClass.ToString(), GrowingClass.ToString() + TEXT("Again"))};
+    FCoreRedirects::AddRedirectList(Redirects, TestPackage);
+    TestTrue(TEXT("Current supported class is accepted"), FMassRuntimeTagCatalogGenerator::IsSupportedAssetClass(CurrentClass, Supported));
+    TestTrue(TEXT("Renamed class is accepted without loading an asset"), FMassRuntimeTagCatalogGenerator::IsSupportedAssetClass(OldClass, Supported));
+    TestTrue(TEXT("Chained class rename is accepted"), FMassRuntimeTagCatalogGenerator::IsSupportedAssetClass(OlderClass, Supported));
+    TestFalse(TEXT("Unrelated class is rejected"), FMassRuntimeTagCatalogGenerator::IsSupportedAssetClass(UnrelatedClass, Supported));
+    TestFalse(TEXT("Empty class is rejected"), FMassRuntimeTagCatalogGenerator::IsSupportedAssetClass(FTopLevelAssetPath(), Supported));
+    TestFalse(TEXT("Empty supported set accepts nothing"), FMassRuntimeTagCatalogGenerator::IsSupportedAssetClass(OldClass, {}));
+    TestFalse(TEXT("Cyclic renames terminate without matching"), FMassRuntimeTagCatalogGenerator::IsSupportedAssetClass(CycleA, Supported));
+    TestFalse(TEXT("Growing wildcard redirect terminates without matching"), FMassRuntimeTagCatalogGenerator::IsSupportedAssetClass(GrowingClass, Supported));
+    FCoreRedirects::RemoveRedirectList(Redirects, TestPackage);
+    TestFalse(TEXT("Test redirects are removed"), FMassRuntimeTagCatalogGenerator::IsSupportedAssetClass(OldClass, Supported));
     return true;
 }
 

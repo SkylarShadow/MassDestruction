@@ -51,7 +51,6 @@ void UMassRuntimeSubsystem::Deinitialize()
 	CompiledLayouts.Reset();
 	LayoutIds.Reset();
 	RuntimeTagCatalog = {};
-	StateTagMappingAsset = nullptr;
 	bSettingsValid = false;
 	EntitySubsystem = nullptr;
 	Super::Deinitialize();
@@ -274,13 +273,6 @@ bool UMassRuntimeSubsystem::CompileSettings()
 			}
 		}
 	}
-	// 资产只在 World 初始化时同步加载；运行时实体不再读取 Data Asset。
-	StateTagMappingAsset = Settings ? Settings->StateTagMapping.LoadSynchronous() : nullptr;
-	if (Settings && !Settings->StateTagMapping.IsNull() && !StateTagMappingAsset)
-	{
-		UE_LOG(LogMassbility, Error, TEXT("Could not load configured StateTagMapping '%s'."), *Settings->StateTagMapping.ToString());
-		return false;
-	}
 	if (!Settings)
 	{
 		return false;
@@ -294,25 +286,25 @@ bool UMassRuntimeSubsystem::CompileSettings()
 	}
 
 	StateTagMasks.Reset();
-	if (!StateTagMappingAsset)
+	if (Settings->StateTagBindings.IsEmpty())
 	{
-		UE_LOG(LogMassbility, Warning, TEXT("No StateTagMapping is configured. State flags will not grant gameplay tags."));
+		UE_LOG(LogMassbility, Warning, TEXT("No state tag bindings are configured. State flags will not grant gameplay tags."));
 		return true;
 	}
 
-	// 资产中只允许配置单个 StateFlag，组合状态由运行时按位合并。
-	for (const FMassStateTagBinding& Binding : StateTagMappingAsset->GetBindings())
+	// 每项只允许配置单个 StateFlag，组合状态由运行时按位合并。
+	for (const FMassStateTagBinding& Binding : Settings->StateTagBindings)
 	{
 		const uint32 Flag = static_cast<uint32>(Binding.StateFlag);
 		if (Flag == 0 || (Flag & (Flag - 1)) != 0)
 		{
-			UE_LOG(LogMassbility, Error, TEXT("State tag mapping '%s' contains a non-single state flag."), *StateTagMappingAsset->GetPathName());
+			UE_LOG(LogMassbility, Error, TEXT("Project state tag bindings contain a non-single state flag."));
 			return false;
 		}
 		FMassTagMask Mask;
 		if (!RuntimeTagCatalog.BuildMask(Binding.GrantedTags, Mask, Error))
 		{
-			UE_LOG(LogMassbility, Error, TEXT("Failed to compile state tag mapping '%s': %s"), *StateTagMappingAsset->GetPathName(), *Error);
+			UE_LOG(LogMassbility, Error, TEXT("Failed to compile project state tag bindings: %s"), *Error);
 			return false;
 		}
 		StateTagMasks.Add(Flag, Mask);
