@@ -59,17 +59,14 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Unit", meta = (ClampMin = "0.0", AllowPrivateAccess = "true"))
 	float InitialMoveSpeed = 300.0f;
-
-	/** Optional: no trait means no ordinary locomotion; forced movement still works. */
+    
 	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitMovementTrait> MovementTrait;
-
-	/** Null selects the default point shape. Independent of the weapon hit shape. */
-	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Shape", meta = (AllowPrivateAccess = "true"))
+    
+	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitShapeTrait> MovementShape;
-
-	/** Null selects the default point shape with a 1 cm hit tolerance. */
-	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Shape", meta = (AllowPrivateAccess = "true"))
+    
+	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Hit", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitShapeTrait> HitShape;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Unit", meta = (AllowPrivateAccess = "true"))
