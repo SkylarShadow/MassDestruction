@@ -16,6 +16,7 @@
 #include "MassEntitySubsystem.h"
 #include "Mass.h"
 #include "Output/MassOutputSubsystem.h"
+#include "Targeting/MassSpatialSubsystem.h"
 
 void UMassAbilitySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -26,11 +27,17 @@ void UMassAbilitySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	ExternalTargetSubsystem = Collection.InitializeDependency<UMassExternalTargetSubsystem>(); //验证外部 Actor/GAS 代理目标
 	OutputSubsystem = Collection.InitializeDependency<UMassOutputSubsystem>();//能力最终输出的统一投递端
 	PendingRequests.Reserve(256);
+	PendingEvents.Reserve(64);
+	ActiveEntities.Reserve(256);
 }
 
 void UMassAbilitySubsystem::Deinitialize()
 {
 	PendingRequests.Reset();
+	PendingEvents.Reset();
+	ActiveEntities.Reset();
+	NextInstanceId = 1;
+	LastProcessedActiveTick = MAX_uint32;
 	CompiledLoadouts.Reset();
 	LoadoutIds.Reset();
 	CompiledAbilities.Reset();
@@ -156,6 +163,36 @@ bool UMassAbilitySubsystem::QueueAbility(const FMassEntityHandle Source, const u
 	return true;
 }
 
+bool UMassAbilitySubsystem::QueueAbilityEvent(const FMassEntityHandle Source, const uint32 InstanceId, const FGameplayTag EventTag)
+{
+	if (!IsInGameThread() || !Source.IsSet() || InstanceId == 0 || !EventTag.IsValid() || !EntitySubsystem)
+	{
+		return false;
+	}
+	FMassEntityManager& Manager = EntitySubsystem->GetMutableEntityManager();
+	const FMassAbilityFragment* State = Manager.IsEntityValid(Source)
+		? Manager.GetFragmentDataPtr<FMassAbilityFragment>(Source) : nullptr;
+	if (!State || State->ActiveInstanceId != InstanceId
+		|| PendingEvents.Num() >= Massbility::MaxPendingAbilityEvents)
+	{
+		return false;
+	}
+	PendingEvents.Add({Source, InstanceId, EventTag});
+	return true;
+}
+
+uint32 UMassAbilitySubsystem::GetActiveInstanceId(const FMassEntityHandle Source) const
+{
+	if (!EntitySubsystem)
+	{
+		return 0;
+	}
+	FMassEntityManager& Manager = EntitySubsystem->GetMutableEntityManager();
+	const FMassAbilityFragment* State = Manager.IsEntityValid(Source)
+		? Manager.GetFragmentDataPtr<FMassAbilityFragment>(Source) : nullptr;
+	return State ? State->ActiveInstanceId : 0;
+}
+
 //按 ID从 CompiledAbilities 中取能力
 const FMassCompiledAbility* UMassAbilitySubsystem::FindAbility(const FMassAbilityId AbilityId) const
 {
@@ -183,6 +220,9 @@ bool UMassAbilitySubsystem::CompileAbility(const UMassAbilityDefinition& Definit
 	EffectiveAbilityTags.AddTag(Definition.GetAbilityTag());
     
 	OutAbility.CooldownTicks = MassSubsystem->GetSimulationClock().SecondsToTicksCeil(Definition.GetCooldownSeconds());//Tick转换
+	OutAbility.MaxDurationTicks = MassSubsystem->GetSimulationClock().SecondsToTicksCeil(Definition.GetMaxDurationSeconds());
+	OutAbility.EndEventTag = Definition.GetEndEventTag();
+	OutAbility.bAllowAutomaticActivation = Definition.AllowsAutomaticActivation();
 	OutAbility.TargetPolicy = Definition.GetTargetPolicy();
 	OutAbility.RangeSquared = FMath::Square(Definition.GetRange());
 	OutAbility.bUse2DDistance = Definition.Uses2DDistance();
@@ -197,8 +237,39 @@ bool UMassAbilitySubsystem::CompileAbility(const UMassAbilityDefinition& Definit
 		UE_LOG(LogMassbility, Error, TEXT("Could not compile tags for ability '%s': %s"), *Definition.GetPathName(), *Error);
 		return false;
 	}
-	// 每个能力输出都注册为独立 OutputId，实际由统一 Output Dispatcher 路由。
-	for (const FMassAbilityOutputDefinition& SourceOutput : Definition.GetOutputs())
+	const EMassOutputRelationPolicy LegacyRelation = OutAbility.TargetPolicy == EMassAbilityTargetPolicy::Self
+		? EMassOutputRelationPolicy::Self
+		: (OutAbility.TargetPolicy == EMassAbilityTargetPolicy::ExplicitTarget
+			? EMassOutputRelationPolicy::SelfOrHostile : EMassOutputRelationPolicy::Hostile);
+	if (!CompileOutputs(Definition.GetOutputs(), OutAbility, LegacyRelation,
+		OutAbility.OutputIds, OutAbility.OutputCount))
+	{
+		return false;
+	}
+	for (const FMassAbilityEventDefinition& SourceEvent : Definition.GetEvents())
+	{
+		FMassCompiledAbilityEvent& Event = OutAbility.Events[OutAbility.EventCount++];
+		Event.EventTag = SourceEvent.EventTag;
+		Event.Trigger = SourceEvent.Trigger;
+		Event.DelayTicks = MassSubsystem->GetSimulationClock().SecondsToTicksCeil(SourceEvent.DelaySeconds);
+		const UMassAbilityAction_ApplyOutputs* Action = CastChecked<UMassAbilityAction_ApplyOutputs>(SourceEvent.Action);
+		Event.HitTargetPolicy = Action->GetHitTargetPolicy();
+		const EMassOutputRelationPolicy Relation = Event.HitTargetPolicy == EMassAbilityHitTargetPolicy::Self
+			? EMassOutputRelationPolicy::Self : EMassOutputRelationPolicy::Hostile;
+		if (!CompileOutputs(Action->GetOutputs(), OutAbility, Relation, Event.OutputIds, Event.OutputCount))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool UMassAbilitySubsystem::CompileOutputs(const TArray<FMassAbilityOutputDefinition>& SourceOutputs,
+	const FMassCompiledAbility& Ability, const EMassOutputRelationPolicy RelationPolicy,
+	TStaticArray<FMassOutputId, Massbility::MaxAbilityOutputs>& OutIds, uint8& OutCount)
+{
+	// Output definitions are registered once; entities retain only compact IDs.
+	for (const FMassAbilityOutputDefinition& SourceOutput : SourceOutputs)
 	{
 		FMassOutputRegistration Output;
 		Output.Type = SourceOutput.Type;
@@ -210,13 +281,10 @@ bool UMassAbilitySubsystem::CompileAbility(const UMassAbilityDefinition& Definit
 			Output.SetByCallerValues[ValueIndex] = SourceOutput.SetByCallerValues[ValueIndex];
 		}
 		Output.SemanticTag = SourceOutput.SemanticTag;
-		Output.RequiredTargetTags = OutAbility.RequiredTargetTags;
-		Output.BlockedTargetTags = OutAbility.BlockedTargetTags;
-		Output.RelationPolicy = OutAbility.TargetPolicy == EMassAbilityTargetPolicy::Self
-			? EMassOutputRelationPolicy::Self
-			: (OutAbility.TargetPolicy == EMassAbilityTargetPolicy::ExplicitTarget
-				? EMassOutputRelationPolicy::SelfOrHostile : EMassOutputRelationPolicy::Hostile);
-		Output.bRequireTargetable = OutAbility.TargetPolicy != EMassAbilityTargetPolicy::Self;
+		Output.RequiredTargetTags = Ability.RequiredTargetTags;
+		Output.BlockedTargetTags = Ability.BlockedTargetTags;
+		Output.RelationPolicy = RelationPolicy;
+		Output.bRequireTargetable = RelationPolicy != EMassOutputRelationPolicy::Self;
 		if (SourceOutput.Type == EMassAbilityOutputType::Effect)
 		{
 			Output.EffectId = EffectSubsystem->RegisterEffect(*SourceOutput.Effect);
@@ -234,7 +302,7 @@ bool UMassAbilitySubsystem::CompileAbility(const UMassAbilityDefinition& Definit
 		{
 			return false;
 		}
-		OutAbility.OutputIds[OutAbility.OutputCount++] = OutputId;
+		OutIds[OutCount++] = OutputId;
 	}
 	return true;
 }
@@ -283,6 +351,10 @@ EMassAbilityFailure UMassAbilitySubsystem::TryActivate(FMassEntityManager& Entit
 	{
 		return EMassAbilityFailure::BlockedAbilityTags;
 	}
+	if (AbilityState->ActiveInstanceId != 0 || AbilityState->LastActivatedTick == CurrentTick)
+	{
+		return EMassAbilityFailure::AlreadyActive;
+	}
 	if (!FMassSimulationClock::HasReached(CurrentTick, AbilityState->NextReadyTicks[AbilitySlot]))
 	{
 		return EMassAbilityFailure::Cooldown;
@@ -325,8 +397,10 @@ EMassAbilityFailure UMassAbilitySubsystem::TryActivate(FMassEntityManager& Entit
 	{
 		return EMassAbilityFailure::Team;
 	}
-	if (!TargetState->RuntimeTags.ContainsAll(Ability->RequiredTargetTags)
-		|| TargetState->RuntimeTags.ContainsAny(Ability->BlockedTargetTags))
+	const bool bTargetsAtEvent = Ability->EventCount > 0
+		&& Ability->TargetPolicy == EMassAbilityTargetPolicy::Self;
+	if (!bTargetsAtEvent && (!TargetState->RuntimeTags.ContainsAll(Ability->RequiredTargetTags)
+		|| TargetState->RuntimeTags.ContainsAny(Ability->BlockedTargetTags)))
 	{
 		return EMassAbilityFailure::TargetTags;
 	}
@@ -359,32 +433,268 @@ EMassAbilityFailure UMassAbilitySubsystem::TryActivate(FMassEntityManager& Entit
 		}
 	}
 
-	if (!OutputSubsystem)
+	if (Ability->EventCount == 0)
 	{
-		return EMassAbilityFailure::OutputRejected;
+		if (!QueueCompiledOutputs(EntityManager, Source, Target, Ability->OutputIds.GetData(),
+			Ability->OutputCount, MagnitudeScale, CurrentTick))
+		{
+			return EMassAbilityFailure::OutputRejected;
+		}
 	}
-	// 先在固定容量数组中组装全部输出，再一次性提交，避免只提交部分输出
-	TStaticArray<FMassOutputRequest, Massbility::MaxAbilityOutputs> OutputRequests;
-	const FVector Direction = (TargetLocation - SourceLocation).GetSafeNormal();
-	for (uint8 Index = 0; Index < Ability->OutputCount; ++Index)
+	else
 	{
-		FMassOutputRequest& Request = OutputRequests[Index];
+		uint32 InstanceId = NextInstanceId++;
+		if (InstanceId == 0)
+		{
+			InstanceId = NextInstanceId++;
+		}
+		AbilityState->ActiveInstanceId = InstanceId;
+		AbilityState->ActiveSlot = AbilitySlot;
+		AbilityState->ActiveStartTick = CurrentTick;
+		AbilityState->ActiveEndTick = CurrentTick + Ability->MaxDurationTicks;
+		AbilityState->ActiveLockedTarget = Target;
+		AbilityState->ActiveMagnitudeScale = MagnitudeScale;
+		AbilityState->FiredEventMask = 0;
+		for (uint8 Index = 0; Index < Ability->EventCount; ++Index)
+		{
+			if (Ability->Events[Index].Trigger == EMassAbilityEventTrigger::OnBegin
+				&& !FireEvent(EntityManager, Source, *AbilityState, *Ability, Index, CurrentTick))
+			{
+			EndAbility(*AbilityState);
+			return EMassAbilityFailure::OutputRejected;
+			}
+		}
+		if (AbilityState->ActiveInstanceId != 0 && !AbilityState->bInActiveAbilityList)
+		{
+			ActiveEntities.Add(Source);
+			AbilityState->bInActiveAbilityList = true;
+		}
+	}
+	AbilityState->NextReadyTicks[AbilitySlot] = CurrentTick + Ability->CooldownTicks;
+	AbilityState->LastActivatedTick = CurrentTick;
+	return EMassAbilityFailure::None;
+}
+
+bool UMassAbilitySubsystem::QueueCompiledOutputs(FMassEntityManager& EntityManager, const FMassEntityHandle Source,
+	const FMassEntityHandle Target, const FMassOutputId* OutputIds, const uint8 OutputCount,
+	const float MagnitudeScale, const uint32 CurrentTick)
+{
+	if (!OutputSubsystem || !EntityManager.IsEntityValid(Source) || !EntityManager.IsEntityValid(Target))
+	{
+		return false;
+	}
+	const FTransformFragment* SourceTransform = EntityManager.GetFragmentDataPtr<FTransformFragment>(Source);
+	const FTransformFragment* TargetTransform = EntityManager.GetFragmentDataPtr<FTransformFragment>(Target);
+	if (!SourceTransform || !TargetTransform)
+	{
+		return false;
+	}
+	if (const FMassExternalTargetFragment* External = EntityManager.GetFragmentDataPtr<FMassExternalTargetFragment>(Target))
+	{
+		if (!ExternalTargetSubsystem || !ExternalTargetSubsystem->IsExternalTargetValid(External->Handle))
+		{
+			return false;
+		}
+		for (uint8 Index = 0; Index < OutputCount; ++Index)
+		{
+			if (!OutputSubsystem->CanRouteExternalOutput(OutputIds[Index]))
+			{
+				return false;
+			}
+		}
+	}
+	TStaticArray<FMassOutputRequest, Massbility::MaxAbilityOutputs> Requests;
+	const FVector Origin = SourceTransform->GetTransform().GetLocation();
+	const FVector Direction = (TargetTransform->GetTransform().GetLocation() - Origin).GetSafeNormal();
+	for (uint8 Index = 0; Index < OutputCount; ++Index)
+	{
+		FMassOutputRequest& Request = Requests[Index];
 		Request.Source = Source;
 		Request.Target = Target;
-		Request.OutputId = Ability->OutputIds[Index];
+		Request.OutputId = OutputIds[Index];
 		Request.MagnitudeScale = MagnitudeScale;
-		Request.Origin = SourceLocation;
+		Request.Origin = Origin;
 		Request.Direction = Direction;
 		Request.SimulationTick = CurrentTick;
 	}
-	if (!OutputSubsystem->QueueOutputs(MakeArrayView(OutputRequests.GetData(), Ability->OutputCount)))
+	return OutputSubsystem->QueueOutputs(MakeArrayView(Requests.GetData(), OutputCount));
+}
+
+void UMassAbilitySubsystem::EndAbility(FMassAbilityFragment& State)
+{
+	State.ActiveInstanceId = 0;
+	State.ActiveStartTick = 0;
+	State.ActiveEndTick = 0;
+	State.ActiveSlot = 0;
+	State.ActiveLockedTarget = {};
+	State.ActiveMagnitudeScale = 1.0f;
+	State.FiredEventMask = 0;
+}
+
+bool UMassAbilitySubsystem::FireEvent(FMassEntityManager& EntityManager, const FMassEntityHandle Source,
+	FMassAbilityFragment& State, const FMassCompiledAbility& Ability, const uint8 EventIndex, const uint32 CurrentTick)
+{
+	const uint32 Bit = 1u << EventIndex;
+	if (State.FiredEventMask & Bit)
 	{
-		return EMassAbilityFailure::OutputRejected;
+		return true;
 	}
-	// 提交失败不能消耗能力冷却。
-	// 只有所有输出成功进入队列后才写入冷却，避免失败请求消耗冷却时间
-	AbilityState->NextReadyTicks[AbilitySlot] = CurrentTick + Ability->CooldownTicks;
-	return EMassAbilityFailure::None;
+	const FMassCompiledAbilityEvent& Event = Ability.Events[EventIndex];
+	const FMassStateFragment* SourceState = EntityManager.GetFragmentDataPtr<FMassStateFragment>(Source);
+	if (!SourceState || EnumHasAnyFlags(SourceState->StateFlags,
+		EMassStateFlags::AbilityBlocked | EMassStateFlags::Dying | EMassStateFlags::Dead)
+		|| SourceState->EffectBlockedAbilityTags.ContainsAny(Ability.AbilityTags))
+	{
+		EndAbility(State);
+		return false;
+	}
+	const FTransformFragment* SourceTransform = EntityManager.GetFragmentDataPtr<FTransformFragment>(Source);
+	const FMassUnitFragment* SourceUnit = EntityManager.GetFragmentDataPtr<FMassUnitFragment>(Source);
+	if (!SourceTransform || !SourceUnit)
+	{
+		return false;
+	}
+	FMassEntityHandle Target;
+	if (Event.HitTargetPolicy == EMassAbilityHitTargetPolicy::Self)
+	{
+		Target = Source;
+	}
+	else if (Event.HitTargetPolicy == EMassAbilityHitTargetPolicy::LockedTarget)
+	{
+		Target = State.ActiveLockedTarget;
+	}
+	else if (UMassSpatialSubsystem* Spatial = GetWorld()->GetSubsystem<UMassSpatialSubsystem>())
+	{
+		FVector UnusedLocation;
+		Spatial->FindNearestHostile(Source, SourceTransform->GetTransform().GetLocation(), SourceUnit->TeamId,
+			FMath::Sqrt(Ability.RangeSquared), Ability.RequiredTargetTags, Ability.BlockedTargetTags,
+			Target, UnusedLocation);
+	}
+	const FMassStateFragment* TargetState = EntityManager.IsEntityValid(Target)
+		? EntityManager.GetFragmentDataPtr<FMassStateFragment>(Target) : nullptr;
+	const FMassUnitFragment* TargetUnit = TargetState ? EntityManager.GetFragmentDataPtr<FMassUnitFragment>(Target) : nullptr;
+	const FTransformFragment* TargetTransform = TargetState ? EntityManager.GetFragmentDataPtr<FTransformFragment>(Target) : nullptr;
+	if (!TargetState || !TargetUnit || !TargetTransform
+		|| EnumHasAnyFlags(TargetState->StateFlags, EMassStateFlags::Dying | EMassStateFlags::Dead)
+		|| (Target != Source && (!EnumHasAnyFlags(TargetState->StateFlags, EMassStateFlags::Targetable)
+			|| TargetUnit->TeamId == SourceUnit->TeamId))
+		|| !TargetState->RuntimeTags.ContainsAll(Ability.RequiredTargetTags)
+		|| TargetState->RuntimeTags.ContainsAny(Ability.BlockedTargetTags))
+	{
+		State.FiredEventMask |= Bit; // A miss is still a consumed animation event.
+		return true;
+	}
+	const FVector SourceLocation = SourceTransform->GetTransform().GetLocation();
+	const FVector TargetLocation = TargetTransform->GetTransform().GetLocation();
+	const float DistanceSquared = Ability.bUse2DDistance
+		? FVector::DistSquared2D(SourceLocation, TargetLocation) : FVector::DistSquared(SourceLocation, TargetLocation);
+	if (DistanceSquared > Ability.RangeSquared)
+	{
+		State.FiredEventMask |= Bit;
+		return true;
+	}
+	if (!QueueCompiledOutputs(EntityManager, Source, Target, Event.OutputIds.GetData(),
+		Event.OutputCount, State.ActiveMagnitudeScale, CurrentTick))
+	{
+		EndAbility(State);
+		return false;
+	}
+	State.FiredEventMask |= Bit;
+	return true;
+}
+
+void UMassAbilitySubsystem::ProcessActiveAbilities(FMassEntityManager& EntityManager, const uint32 CurrentTick)
+{
+	for (const FMassAbilityEventRequest& Request : PendingEvents)
+	{
+		FMassAbilityFragment* State = EntityManager.IsEntityValid(Request.Source)
+			? EntityManager.GetFragmentDataPtr<FMassAbilityFragment>(Request.Source) : nullptr;
+		if (!State || State->ActiveInstanceId != Request.InstanceId)
+		{
+			continue;
+		}
+		if (FMassSimulationClock::HasReached(CurrentTick, State->ActiveEndTick))
+		{
+			EndAbility(*State);
+			continue;
+		}
+		const FMassCompiledAbilityLoadout* Loadout = FindLoadout(State->AbilityLoadoutId);
+		const FMassCompiledAbility* Ability = Loadout && State->ActiveSlot < Loadout->AbilityCount
+			? FindAbility(Loadout->AbilityIds[State->ActiveSlot]) : nullptr;
+		if (!Ability)
+		{
+			EndAbility(*State);
+			continue;
+		}
+		if (Ability->EndEventTag.IsValid() && Request.EventTag == Ability->EndEventTag)
+		{
+			EndAbility(*State);
+			continue;
+		}
+		for (uint8 Index = 0; Index < Ability->EventCount; ++Index)
+		{
+			const FMassCompiledAbilityEvent& Event = Ability->Events[Index];
+			if (Event.Trigger == EMassAbilityEventTrigger::WaitForEvent && Event.EventTag == Request.EventTag)
+			{
+			FireEvent(EntityManager, Request.Source, *State, *Ability, Index, CurrentTick);
+			break;
+			}
+		}
+	}
+	PendingEvents.Reset();
+	if (LastProcessedActiveTick == CurrentTick)
+	{
+		return;
+	}
+	LastProcessedActiveTick = CurrentTick;
+	int32 WriteIndex = 0;
+	for (int32 Index = 0; Index < ActiveEntities.Num(); ++Index)
+	{
+		const FMassEntityHandle Source = ActiveEntities[Index];
+		FMassAbilityFragment* State = EntityManager.IsEntityValid(Source)
+			? EntityManager.GetFragmentDataPtr<FMassAbilityFragment>(Source) : nullptr;
+		if (State && State->ActiveInstanceId != 0)
+		{
+			const FMassStateFragment* SourceState = EntityManager.GetFragmentDataPtr<FMassStateFragment>(Source);
+			const FMassCompiledAbilityLoadout* Loadout = FindLoadout(State->AbilityLoadoutId);
+			const FMassCompiledAbility* Ability = Loadout && State->ActiveSlot < Loadout->AbilityCount
+				? FindAbility(Loadout->AbilityIds[State->ActiveSlot]) : nullptr;
+			if (!SourceState || !Ability || EnumHasAnyFlags(SourceState->StateFlags,
+				EMassStateFlags::AbilityBlocked | EMassStateFlags::Dying | EMassStateFlags::Dead)
+				|| SourceState->EffectBlockedAbilityTags.ContainsAny(Ability->AbilityTags))
+			{
+				EndAbility(*State);
+			}
+			else
+			{
+				for (uint8 EventIndex = 0; EventIndex < Ability->EventCount; ++EventIndex)
+				{
+					const FMassCompiledAbilityEvent& Event = Ability->Events[EventIndex];
+					if (Event.Trigger == EMassAbilityEventTrigger::AfterSimulationTime
+						&& FMassSimulationClock::HasReached(CurrentTick, State->ActiveStartTick + Event.DelayTicks))
+					{
+						FireEvent(EntityManager, Source, *State, *Ability, EventIndex, CurrentTick);
+					}
+				}
+				const uint32 AllEventsMask = (1u << Ability->EventCount) - 1u;
+				if (FMassSimulationClock::HasReached(CurrentTick, State->ActiveEndTick)
+					|| (!Ability->EndEventTag.IsValid() && State->FiredEventMask == AllEventsMask))
+				{
+					EndAbility(*State);
+				}
+			}
+		}
+		if (!State || State->ActiveInstanceId == 0)
+		{
+			if (State)
+			{
+				State->bInActiveAbilityList = false;
+			}
+			continue;
+		}
+		ActiveEntities[WriteIndex++] = Source;
+	}
+	ActiveEntities.SetNum(WriteIndex, EAllowShrinking::No);
 }
 
 void UMassAbilitySubsystem::RecordResult(const EMassAbilityFailure Failure)

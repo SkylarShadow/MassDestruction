@@ -18,6 +18,8 @@ namespace Massbility
 	constexpr int32 MaxEffectSetByCallerValues = 4; //单次 Effect Spec 最多携带 4 个动态数值
 	constexpr int32 MaxAbilitiesPerUnit = 4;
 	constexpr int32 MaxAbilityOutputs = 4;
+	constexpr int32 MaxAbilityEvents = 4;
+	constexpr int32 MaxPendingAbilityEvents = 8192;
 }
 
 //属性保存位置

@@ -8,6 +8,7 @@
 #include "GameplayTagContainer.h"
 #include "Mass/EntityHandle.h"
 #include "Output/MassOutputTypes.h"
+#include "Ability/MassAbilityAction.h"
 
 #include "MassAbilityTypes.generated.h"
 
@@ -27,6 +28,39 @@ enum class EMassAbilityTargetPolicy : uint8
 	Self,           // 目标固定为能力拥有者自身。
 	CurrentTarget,  // 使用实体当前缓存的目标。
 	ExplicitTarget, // 使用请求中提供的 ExplicitTarget。
+};
+
+UENUM(BlueprintType)
+enum class EMassAbilityEventTrigger : uint8
+{
+	OnBegin,
+	AfterSimulationTime,
+	WaitForEvent,
+};
+
+USTRUCT(BlueprintType)
+struct MASSBILITY_API FMassAbilityEventDefinition
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly, Category = "Massbility|Ability")
+	FGameplayTag EventTag;
+	UPROPERTY(EditDefaultsOnly, Category = "Massbility|Ability")
+	EMassAbilityEventTrigger Trigger = EMassAbilityEventTrigger::WaitForEvent;
+	UPROPERTY(EditDefaultsOnly, Category = "Massbility|Ability", meta = (ClampMin = "0.0", Units = "s", EditCondition = "Trigger == EMassAbilityEventTrigger::AfterSimulationTime", EditConditionHides))
+	float DelaySeconds = 0.0f;
+	UPROPERTY(EditDefaultsOnly, Instanced, Category = "Massbility|Ability")
+	TObjectPtr<UMassAbilityAction> Action;
+};
+
+struct MASSBILITY_API FMassCompiledAbilityEvent
+{
+	FGameplayTag EventTag;
+	EMassAbilityEventTrigger Trigger = EMassAbilityEventTrigger::WaitForEvent;
+	uint32 DelayTicks = 0;
+	EMassAbilityHitTargetPolicy HitTargetPolicy = EMassAbilityHitTargetPolicy::LockedTarget;
+	uint8 OutputCount = 0;
+	TStaticArray<FMassOutputId, Massbility::MaxAbilityOutputs> OutputIds;
 };
 
 /**
@@ -55,12 +89,17 @@ struct MASSBILITY_API FMassCompiledAbility
 	float RangeSquared = 0.0f;
 	/** OutputIds 中实际有效的输出数量。 */
 	uint8 OutputCount = 0;
+	uint8 EventCount = 0;
+	uint32 MaxDurationTicks = 0;
+	FGameplayTag EndEventTag;
+	bool bAllowAutomaticActivation = true;
 	/** 决定激活时目标从哪里取得。 */
 	EMassAbilityTargetPolicy TargetPolicy = EMassAbilityTargetPolicy::CurrentTarget;
 	/** 为 true 时使用二维平面距离判断范围。 */
 	bool bUse2DDistance = true;
 	/** 能力激活后提交给统一 Output Dispatcher 的输出 ID。 */
 	TStaticArray<FMassOutputId, Massbility::MaxAbilityOutputs> OutputIds;
+	TStaticArray<FMassCompiledAbilityEvent, Massbility::MaxAbilityEvents> Events;
 };
 
 /**
@@ -93,6 +132,13 @@ struct MASSBILITY_API FMassAbilityRequest
 	float MagnitudeScale = 1.0f;
 };
 
+struct MASSBILITY_API FMassAbilityEventRequest
+{
+	FMassEntityHandle Source;
+	uint32 InstanceId = 0;
+	FGameplayTag EventTag;
+};
+
 UENUM()
 enum class EMassAbilityFailure : uint8
 {
@@ -102,6 +148,7 @@ enum class EMassAbilityFailure : uint8
 	BlockedState,    // 拥有者当前状态禁止能力激活。
 	BlockedAbilityTags, // 实体上活动 Effect 阻止了该能力的 AbilityTags。
 	Cooldown,        // 能力仍处于冷却中。
+	AlreadyActive,   // 实体已有活动能力。
 	OwnerTags,       // 拥有者不满足 Required/Blocked Owner Tags。
 	InvalidTarget,   // 目标 Handle 无效或目标不可用。
 	Team,            // 目标与拥有者的队伍关系不允许命中。

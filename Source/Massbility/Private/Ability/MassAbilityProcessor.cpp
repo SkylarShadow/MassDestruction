@@ -50,6 +50,7 @@ void UMassAbilityProcessor::Execute(FMassEntityManager& EntityManager, FMassExec
 	AbilitySubsystem->FlushRequests(EntityManager, CurrentTick);
 	if (LastAutomaticTick == CurrentTick)
 	{
+		AbilitySubsystem->ProcessActiveAbilities(EntityManager, CurrentTick);
 		return;
 	}
 	LastAutomaticTick = CurrentTick;
@@ -69,7 +70,8 @@ void UMassAbilityProcessor::Execute(FMassEntityManager& EntityManager, FMassExec
 			for (uint8 Slot = 0; Slot < Loadout->AbilityCount; ++Slot)
 			{
 				const FMassCompiledAbility* Ability = AbilitySubsystem->FindAbility(Loadout->AbilityIds[Slot]);
-				if (!Ability || Ability->TargetPolicy == EMassAbilityTargetPolicy::ExplicitTarget)
+				if (!Ability || !Ability->bAllowAutomaticActivation
+					|| Ability->TargetPolicy == EMassAbilityTargetPolicy::ExplicitTarget)
 				{
 					continue;
 				}
@@ -83,4 +85,5 @@ void UMassAbilityProcessor::Execute(FMassEntityManager& EntityManager, FMassExec
 			}
 		}
 	});
+	AbilitySubsystem->ProcessActiveAbilities(EntityManager, CurrentTick);
 }

@@ -84,6 +84,16 @@ struct MASSBILITY_API FMassAbilityFragment : public FMassFragment
 
 	uint16 AbilityLoadoutId = Massbility::InvalidId;
 	TStaticArray<uint32, Massbility::MaxAbilitiesPerUnit> NextReadyTicks = {};
+	/** One active ability per entity. A zero InstanceId means no ability is running. */
+	uint32 ActiveInstanceId = 0;
+	uint32 ActiveStartTick = 0;
+	uint32 ActiveEndTick = 0;
+	uint32 FiredEventMask = 0;
+	FMassEntityHandle ActiveLockedTarget;
+	float ActiveMagnitudeScale = 1.0f;
+	uint8 ActiveSlot = 0;
+	bool bInActiveAbilityList = false;
+	uint32 LastActivatedTick = MAX_uint32;
 };
 
 /** Cached target selected by the low-frequency targeting pass. */

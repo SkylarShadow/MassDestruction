@@ -24,6 +24,10 @@ public:
 	float GetRange() const { return Range; }
 	bool Uses2DDistance() const { return bUse2DDistance; }
 	const TArray<FMassAbilityOutputDefinition>& GetOutputs() const { return Outputs; }
+	const TArray<FMassAbilityEventDefinition>& GetEvents() const { return Events; }
+	FGameplayTag GetEndEventTag() const { return EndEventTag; }
+	float GetMaxDurationSeconds() const { return MaxDurationSeconds; }
+	bool AllowsAutomaticActivation() const { return bAllowAutomaticActivation; }
 	bool Validate(FString& OutError) const;
 
 private:
@@ -60,5 +64,18 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Ability", meta = (AllowPrivateAccess = "true"))
 	TArray<FMassAbilityOutputDefinition> Outputs;
+
+	/** An empty list retains the legacy instant-output behavior. Each event runs one action once. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Ability|Events", meta = (AllowPrivateAccess = "true"))
+	TArray<FMassAbilityEventDefinition> Events;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Ability|Events", meta = (AllowPrivateAccess = "true"))
+	FGameplayTag EndEventTag;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Ability|Events", meta = (ClampMin = "0.0", Units = "s", AllowPrivateAccess = "true"))
+	float MaxDurationSeconds = 2.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Ability", meta = (AllowPrivateAccess = "true"))
+	bool bAllowAutomaticActivation = true;
 };
 
