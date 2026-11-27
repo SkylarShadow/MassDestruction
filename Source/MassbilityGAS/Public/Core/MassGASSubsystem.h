@@ -2,7 +2,7 @@
 
 #pragma once
 
-#include "Effect/MassGASEffectMapping.h"
+#include "Core/MassGASBridgeDefinition.h"
 #include "Effect/MassEffectTypes.h"
 #include "External/MassExternalTargetTypes.h"
 #include "Output/MassOutputTypes.h"
@@ -13,10 +13,9 @@
 class AMassGASBridgeActor;
 class UAbilitySystemComponent;
 class UMassEntitySubsystem;
-class UMassCombatSubsystem;
 class UMassEffectSubsystem;
 class UMassExternalTargetSubsystem;
-class UMassGASEffectMapping;
+class UMassGASBridgeDefinition;
 class UMassOutputSubsystem;
 class UMassRuntimeSubsystem;
 struct FGameplayEffectSpec;
@@ -32,7 +31,6 @@ struct MASSBILITYGAS_API FMassGASBridgeStats
 	uint64 OutboundRejectedNoMapping = 0;
 	uint64 OutboundSpecFailures = 0;
 	uint64 InboundSpecsReceived = 0;
-	uint64 InboundAppliedAsDamage = 0;
 	uint64 InboundAppliedAsEffect = 0;
 	uint64 InboundRejectedNoMapping = 0;
 };
@@ -64,9 +62,17 @@ public:
 	bool ApplyGameplayEffectSpecToMassTarget(const FGameplayEffectSpec& Spec,
 		FMassEntityHandle Target, const FHitResult* OptionalHitResult = nullptr);
 
+    const UMassGASExecution* FindExecution(FGameplayTag Tag) const;
+    FGameplayAttribute FindGASAttribute(FGameplayTag Tag) const;
+    bool ReadGASAttribute(UAbilitySystemComponent* ASC, FGameplayTag Tag, float& Value) const;
+    bool ReadMassAttribute(FMassEntityHandle Entity, FGameplayTag Tag, float& Value) const;
+    bool CaptureSource(const UMassEffectExecution& Execution, UAbilitySystemComponent* ASC,
+        FMassEntityHandle Entity, FMassEffectExecutionContext& Context) const;
+
 	const FMassGASBridgeStats& GetStats() const { return Stats; }
 
 private:
+    friend class FMassGASBridgeIntegrationTest;
 	friend class UMassGASProxySyncProcessor;
 	friend class UMassGASBridgeProcessor;
 
@@ -80,8 +86,8 @@ private:
 		bool bTargetable = true;
 	};
 
-	/** 在世界启动时加载并校验不可变的资产映射表。 */
-	bool CompileMappings();
+	/** Compile the execution registry and attribute bindings once per world. */
+	bool CompileBridge();
 	void ReleaseRoutes();
 	bool BuildSnapshot(const FEndpoint& Endpoint, FMassExternalTargetSnapshot& OutSnapshot) const;
 	/** 在空间查询前，将 ASC Avatar 的当前状态复制到代理快照。 */
@@ -106,14 +112,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMassOutputSubsystem> OutputSubsystem;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UMassCombatSubsystem> CombatSubsystem;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMassExternalTargetSubsystem> ExternalTargetSubsystem;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UMassGASEffectMapping> MappingAsset;
+	TObjectPtr<UMassGASBridgeDefinition> BridgeDefinition;
 
 	UPROPERTY(Transient)
 	TObjectPtr<AMassGASBridgeActor> BridgeActor;
@@ -122,6 +126,10 @@ private:
 	TMap<FGameplayTag, int32> OutboundMappingIndices;
 	TMap<UClass*, int32> InboundMappingIndices;
 	TArray<struct FMassEffectId> InboundEffectIds;
+    TMap<FGameplayTag, FGameplayAttribute> AttributeBindings;
+    // Registered effect definitions are immutable; reflection validation happens once per effect.
+    TMap<uint16, bool> OutboundContractCache;
+    UPROPERTY(Transient) TArray<TObjectPtr<UMassEffectDefinition>> BridgeEffects;
 	TArray<FGameplayTag> RegisteredRouteTags;
 	TArray<struct FMassExternalOutputRequest> OutboundScratch;
 	FMassGASBridgeStats Stats;

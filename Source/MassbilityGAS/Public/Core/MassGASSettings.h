@@ -7,7 +7,7 @@
 
 #include "MassGASSettings.generated.h"
 
-class UMassGASEffectMapping;
+class UMassGASBridgeDefinition;
 
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Massbility GAS"))
 class MASSBILITYGAS_API UMassGASSettings : public UDeveloperSettings
@@ -18,6 +18,6 @@ public:
 	virtual FName GetCategoryName() const override { return TEXT("Mass"); }
 
 	UPROPERTY(Config, EditAnywhere, Category = "Bridge")
-	TSoftObjectPtr<UMassGASEffectMapping> EffectMapping;
+	TSoftObjectPtr<UMassGASBridgeDefinition> BridgeDefinition;
 };
 

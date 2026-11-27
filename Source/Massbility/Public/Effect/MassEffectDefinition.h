@@ -24,9 +24,13 @@ public:
 	const FGameplayTagContainer& GetBlockedAbilityTags() const { return BlockedAbilityTags; }
 	const TArray<FMassEffectModifierDefinition>& GetModifiers() const { return Modifiers; }
 
+	const TArray<FMassEffectExecutionDefinition>& GetExecutions() const { return Executions; }
 	bool Validate(FString& OutError) const;
 
 private:
+    friend class FMassGASBridgeIntegrationTest;
+	friend class FMassEffectExecutionTest;
+	friend class UMassGASSubsystem;
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Effect", meta = (AllowPrivateAccess = "true"))
 	FGameplayTag EffectTag;
 
@@ -55,4 +59,7 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Effect", meta = (AllowPrivateAccess = "true"))
 	TArray<FMassEffectModifierDefinition> Modifiers;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Massbility|Effect", meta=(AllowPrivateAccess="true"))
+	TArray<FMassEffectExecutionDefinition> Executions;
 };

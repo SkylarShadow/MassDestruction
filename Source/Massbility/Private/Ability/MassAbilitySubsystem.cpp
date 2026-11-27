@@ -18,6 +18,50 @@
 #include "Output/MassOutputSubsystem.h"
 #include "Targeting/MassSpatialSubsystem.h"
 
+EMassOutputRelationPolicy UMassAbilitySubsystem::ResolveOutputRelation(EMassAbilityHitTargetPolicy HitPolicy, EMassAbilityTargetPolicy ActivationPolicy)
+{
+	if (HitPolicy == EMassAbilityHitTargetPolicy::Self)
+	{
+		return EMassOutputRelationPolicy::Self;
+	}
+	if (HitPolicy == EMassAbilityHitTargetPolicy::LockedTarget)
+	{
+		if (ActivationPolicy == EMassAbilityTargetPolicy::Self)
+		{
+			return EMassOutputRelationPolicy::Self;
+		}
+		if (ActivationPolicy == EMassAbilityTargetPolicy::ExplicitTarget)
+		{
+			return EMassOutputRelationPolicy::SelfOrHostile;
+		}
+	}
+	return EMassOutputRelationPolicy::Hostile;
+}
+
+/** Returns whether the same activation should remain active. The deadline is exclusive. */
+bool UMassAbilitySubsystem::AdvanceTimedEvents(FMassAbilityFragment& State, const FMassCompiledAbility& Ability,
+	uint32 CurrentTick, TFunctionRef<bool(uint8)> FireEvent)
+{
+	const uint32 InstanceId = State.ActiveInstanceId;
+	if (InstanceId == 0 || FMassSimulationClock::HasReached(CurrentTick, State.ActiveEndTick))
+	{
+		return false;
+	}
+	for (uint8 Index = 0; Index < Ability.EventCount; ++Index)
+	{
+		const FMassCompiledAbilityEvent& Event = Ability.Events[Index];
+		if (Event.Trigger == EMassAbilityEventTrigger::AfterSimulationTime
+			&& FMassSimulationClock::HasReached(CurrentTick, State.ActiveStartTick + Event.DelayTicks))
+		{
+			if (!FireEvent(Index) || State.ActiveInstanceId != InstanceId)
+			{
+				return false;
+			}
+		}
+	}
+	return Ability.EndEventTag.IsValid() || State.FiredEventMask != ((1u << Ability.EventCount) - 1u);
+}
+
 void UMassAbilitySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
@@ -252,10 +296,15 @@ bool UMassAbilitySubsystem::CompileAbility(const UMassAbilityDefinition& Definit
 		Event.EventTag = SourceEvent.EventTag;
 		Event.Trigger = SourceEvent.Trigger;
 		Event.DelayTicks = MassSubsystem->GetSimulationClock().SecondsToTicksCeil(SourceEvent.DelaySeconds);
+		if (Event.Trigger == EMassAbilityEventTrigger::AfterSimulationTime && Event.DelayTicks >= OutAbility.MaxDurationTicks)
+		{
+			UE_LOG(LogMassbility, Error, TEXT("Ability '%s' has an event at or beyond its deadline after tick quantization."), *Definition.GetPathName());
+			return false;
+		}
 		const UMassAbilityAction_ApplyOutputs* Action = CastChecked<UMassAbilityAction_ApplyOutputs>(SourceEvent.Action);
 		Event.HitTargetPolicy = Action->GetHitTargetPolicy();
-		const EMassOutputRelationPolicy Relation = Event.HitTargetPolicy == EMassAbilityHitTargetPolicy::Self
-			? EMassOutputRelationPolicy::Self : EMassOutputRelationPolicy::Hostile;
+		const EMassOutputRelationPolicy Relation = ResolveOutputRelation(
+			Event.HitTargetPolicy, OutAbility.TargetPolicy);
 		if (!CompileOutputs(Action->GetOutputs(), OutAbility, Relation, Event.OutputIds, Event.OutputCount))
 		{
 			return false;
@@ -272,8 +321,6 @@ bool UMassAbilitySubsystem::CompileOutputs(const TArray<FMassAbilityOutputDefini
 	for (const FMassAbilityOutputDefinition& SourceOutput : SourceOutputs)
 	{
 		FMassOutputRegistration Output;
-		Output.Type = SourceOutput.Type;
-		Output.Damage = SourceOutput.Damage;
 		Output.MagnitudeScale = SourceOutput.MagnitudeScale;
 		Output.SetByCallerCount = static_cast<uint8>(SourceOutput.SetByCallerValues.Num());
 		for (uint8 ValueIndex = 0; ValueIndex < Output.SetByCallerCount; ++ValueIndex)
@@ -285,7 +332,6 @@ bool UMassAbilitySubsystem::CompileOutputs(const TArray<FMassAbilityOutputDefini
 		Output.BlockedTargetTags = Ability.BlockedTargetTags;
 		Output.RelationPolicy = RelationPolicy;
 		Output.bRequireTargetable = RelationPolicy != EMassOutputRelationPolicy::Self;
-		if (SourceOutput.Type == EMassAbilityOutputType::Effect)
 		{
 			Output.EffectId = EffectSubsystem->RegisterEffect(*SourceOutput.Effect);
 			if (!Output.EffectId.IsValid())
@@ -667,18 +713,11 @@ void UMassAbilitySubsystem::ProcessActiveAbilities(FMassEntityManager& EntityMan
 			}
 			else
 			{
-				for (uint8 EventIndex = 0; EventIndex < Ability->EventCount; ++EventIndex)
-				{
-					const FMassCompiledAbilityEvent& Event = Ability->Events[EventIndex];
-					if (Event.Trigger == EMassAbilityEventTrigger::AfterSimulationTime
-						&& FMassSimulationClock::HasReached(CurrentTick, State->ActiveStartTick + Event.DelayTicks))
+				if (!AdvanceTimedEvents(*State, *Ability, CurrentTick,
+					[&](uint8 EventIndex)
 					{
-						FireEvent(EntityManager, Source, *State, *Ability, EventIndex, CurrentTick);
-					}
-				}
-				const uint32 AllEventsMask = (1u << Ability->EventCount) - 1u;
-				if (FMassSimulationClock::HasReached(CurrentTick, State->ActiveEndTick)
-					|| (!Ability->EndEventTag.IsValid() && State->FiredEventMask == AllEventsMask))
+						return FireEvent(EntityManager, Source, *State, *Ability, EventIndex, CurrentTick);
+					}))
 				{
 					EndAbility(*State);
 				}

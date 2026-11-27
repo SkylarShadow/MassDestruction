@@ -38,7 +38,7 @@ bool UMassAbilityDefinition::Validate(FString& OutError) const
 		if (!Event.EventTag.IsValid() || EventTags.Contains(Event.EventTag)
 			|| (EndEventTag.IsValid() && Event.EventTag == EndEventTag)
 			|| !FMath::IsFinite(Event.DelaySeconds) || Event.DelaySeconds < 0.0f
-			|| (Event.Trigger == EMassAbilityEventTrigger::AfterSimulationTime && Event.DelaySeconds > MaxDurationSeconds)
+			|| (Event.Trigger == EMassAbilityEventTrigger::AfterSimulationTime && Event.DelaySeconds >= MaxDurationSeconds)
 			|| !Event.Action || !Cast<UMassAbilityAction_ApplyOutputs>(Event.Action))
 		{
 			OutError = TEXT("Each event needs a unique tag, valid delay and an ApplyOutputs action.");
@@ -72,7 +72,7 @@ bool UMassAbilityDefinition::Validate(FString& OutError) const
 			OutError = TEXT("Output MagnitudeScale must be finite and positive.");
 			return false;
 		}
-		if (Output.Type == EMassAbilityOutputType::Effect && !Output.Effect)
+		if (!Output.Effect)
 		{
 			OutError = TEXT("Effect output requires an Effect Definition.");
 			return false;
@@ -90,16 +90,8 @@ bool UMassAbilityDefinition::Validate(FString& OutError) const
 				return false;
 			}
 		}
-		if (Output.Type == EMassAbilityOutputType::Damage && (!FMath::IsFinite(Output.Damage) || Output.Damage <= 0.0f))
-		{
-			OutError = TEXT("Damage output requires a finite positive Damage value.");
-			return false;
-		}
-		if (Output.Type == EMassAbilityOutputType::Damage && !Output.SemanticTag.IsValid())
-		{
-			OutError = TEXT("Damage output requires a valid SemanticTag for cross-runtime routing.");
-			return false;
-		}
+
+
 	}
 	return true;
 	};

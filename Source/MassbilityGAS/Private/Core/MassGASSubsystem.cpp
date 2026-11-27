@@ -4,7 +4,6 @@
 
 #include "AbilitySystemComponent.h"
 #include "Components/CapsuleComponent.h"
-#include "Combat/MassCombatSubsystem.h"
 #include "Context/MassGASGameplayEffectContext.h"
 #include "Core/MassGASBridgeActor.h"
 #include "Core/MassGASSettings.h"
@@ -15,6 +14,10 @@
 #include "Entity/MassFragments.h"
 #include "External/MassExternalTargetSubsystem.h"
 #include "GameplayEffect.h"
+#include "Execution/MassGASExecution.h"
+#include "Effect/MassGASBridgeGameplayEffect.h"
+#include "UObject/UnrealType.h"
+#include "GameplayEffectComponents/AssetTagsGameplayEffectComponent.h"
 #include "MassGAS.h"
 #include "MassEntityManager.h"
 #include "MassEntitySubsystem.h"
@@ -27,11 +30,10 @@ void UMassGASSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	MassSubsystem = Collection.InitializeDependency<UMassRuntimeSubsystem>();
 	EffectSubsystem = Collection.InitializeDependency<UMassEffectSubsystem>();
 	OutputSubsystem = Collection.InitializeDependency<UMassOutputSubsystem>();
-	CombatSubsystem = Collection.InitializeDependency<UMassCombatSubsystem>();
 	ExternalTargetSubsystem = Collection.InitializeDependency<UMassExternalTargetSubsystem>();
 	Endpoints.Reserve(8);
 	OutboundScratch.Reserve(64);
-	CompileMappings();
+	CompileBridge();
 }
 
 void UMassGASSubsystem::Deinitialize()
@@ -51,9 +53,10 @@ void UMassGASSubsystem::Deinitialize()
 	InboundEffectIds.Reset();
 	InboundMappingIndices.Reset();
 	OutboundMappingIndices.Reset();
-	MappingAsset = nullptr;
+	BridgeDefinition = nullptr;
+    AttributeBindings.Reset();
+    BridgeEffects.Reset();
 	ExternalTargetSubsystem = nullptr;
-	CombatSubsystem = nullptr;
 	OutputSubsystem = nullptr;
 	EffectSubsystem = nullptr;
 	MassSubsystem = nullptr;
@@ -169,81 +172,103 @@ FMassEntityHandle UMassGASSubsystem::ResolveProxyEntity(const UAbilitySystemComp
 	return Index != INDEX_NONE ? Endpoints[Index].ProxyEntity : FMassEntityHandle{};
 }
 
-bool UMassGASSubsystem::CompileMappings()
+bool UMassGASSubsystem::CompileBridge()
 {
-	// 在世界初始化时编译一次。运行时 Processor 只使用整数和映射查找，
-	// 热路径不会读取作者资产。
-	ReleaseRoutes();
-	InboundEffectIds.Reset();
-	InboundMappingIndices.Reset();
-	OutboundMappingIndices.Reset();
-	MappingAsset = nullptr;
+    ReleaseRoutes();
+    InboundEffectIds.Reset(); InboundMappingIndices.Reset(); OutboundMappingIndices.Reset();
+    AttributeBindings.Reset(); BridgeEffects.Reset(); OutboundContractCache.Reset();
+    const auto* Settings = GetDefault<UMassGASSettings>();
+    BridgeDefinition = Settings ? Settings->BridgeDefinition.LoadSynchronous() : nullptr;
+    FString Error;
+    if (!BridgeDefinition || !BridgeDefinition->Validate(Error))
+    {
+        UE_LOG(LogMassbilityGAS, Warning, TEXT("Execution bridge disabled: %s"), *Error);
+        BridgeDefinition = nullptr;
+        return false;
+    }
+    for (const auto& Attribute : BridgeDefinition->Attributes)
+        AttributeBindings.Add(Attribute.AttributeTag, Attribute.GASAttribute);
+    for (int32 Index = 0; Index < BridgeDefinition->Executions.Num(); ++Index)
+    {
+        const auto& Entry = BridgeDefinition->Executions[Index];
+        auto* Effect = NewObject<UMassEffectDefinition>(this);
+        Effect->EffectTag = Entry.ExecutionTag;
+        FMassEffectExecutionDefinition Execution;
+        Execution.Execution = DuplicateObject<UMassEffectExecution>(Entry.MassExecution, Effect);
+        Effect->Executions.Add(Execution);
+        BridgeEffects.Add(Effect);
+        const auto Id = EffectSubsystem->RegisterEffect(*Effect);
+        if (!Id.IsValid())
+        {
+            BridgeDefinition = nullptr;
+            return false;
+        }
+        InboundEffectIds.Add(Id);
+        InboundMappingIndices.Add(Entry.GASExecution.Get(), Index);
+        OutboundMappingIndices.Add(Entry.ExecutionTag, Index);
+    }
+    for (const auto& Entry : BridgeDefinition->Executions)
+    {
+        if (!ExternalTargetSubsystem->RegisterExternalOutputRoute(Entry.ExecutionTag))
+        {
+            ReleaseRoutes(); BridgeDefinition = nullptr; return false;
+        }
+        RegisteredRouteTags.Add(Entry.ExecutionTag);
+    }
+    return true;
+}
 
-	const UMassGASSettings* Settings = GetDefault<UMassGASSettings>();
-	MappingAsset = Settings ? Settings->EffectMapping.LoadSynchronous() : nullptr;
-	if (!MappingAsset)
-	{
-		UE_LOG(LogMassbilityGAS, Warning, TEXT("No Mass GAS effect mapping is configured."));
-		return false;
-	}
+FGameplayAttribute UMassGASSubsystem::FindGASAttribute(FGameplayTag Tag) const
+{
+    const auto* Attribute = AttributeBindings.Find(Tag);
+    return Attribute ? *Attribute : FGameplayAttribute{};
+}
 
-	const TArray<FMassGASOutboundEffectMapping>& Outbound = MappingAsset->GetOutboundMappings();
-	for (int32 Index = 0; Index < Outbound.Num(); ++Index)
-	{
-		const FMassGASOutboundEffectMapping& Entry = Outbound[Index];
-		if (!Entry.SemanticTag.IsValid() || !Entry.GameplayEffectClass || !FMath::IsFinite(Entry.GameplayEffectLevel)
-			|| Entry.GameplayEffectLevel < 0.0f || OutboundMappingIndices.Contains(Entry.SemanticTag))
-		{
-			UE_LOG(LogMassbilityGAS, Error, TEXT("Invalid or duplicate outbound GAS mapping at index %d."), Index);
-			OutboundMappingIndices.Reset();
-			return false;
-		}
-		OutboundMappingIndices.Add(Entry.SemanticTag, Index);
-	}
+const UMassGASExecution* UMassGASSubsystem::FindExecution(FGameplayTag Tag) const
+{
+    const int32* Index = OutboundMappingIndices.Find(Tag);
+    return BridgeDefinition && Index
+        ? BridgeDefinition->Executions[*Index].GASExecution->GetDefaultObject<UMassGASExecution>() : nullptr;
+}
 
-	const TArray<FMassGASInboundEffectMapping>& Inbound = MappingAsset->GetInboundMappings();
-	InboundEffectIds.SetNum(Inbound.Num());
-	for (int32 Index = 0; Index < Inbound.Num(); ++Index)
-	{
-		const FMassGASInboundEffectMapping& Entry = Inbound[Index];
-		UClass* EffectClass = Entry.GameplayEffectClass.Get();
-		if (!EffectClass || !FMath::IsFinite(Entry.DefaultMagnitude) || InboundMappingIndices.Contains(EffectClass)
-			|| (Entry.Policy == EMassGASInboundPolicy::Effect && !Entry.MassEffect))
-		{
-			UE_LOG(LogMassbilityGAS, Error, TEXT("Invalid or duplicate inbound GAS mapping at index %d."), Index);
-			OutboundMappingIndices.Reset();
-			InboundMappingIndices.Reset();
-			InboundEffectIds.Reset();
-			return false;
-		}
-		InboundMappingIndices.Add(EffectClass, Index);
-		if (Entry.Policy == EMassGASInboundPolicy::Effect)
-		{
-			InboundEffectIds[Index] = EffectSubsystem->RegisterEffect(*Entry.MassEffect);
-			if (!InboundEffectIds[Index].IsValid())
-			{
-				UE_LOG(LogMassbilityGAS, Error, TEXT("Could not register Mass effect for inbound mapping %d."), Index);
-				OutboundMappingIndices.Reset();
-				InboundMappingIndices.Reset();
-				InboundEffectIds.Reset();
-				return false;
-			}
-		}
-	}
+bool UMassGASSubsystem::ReadGASAttribute(UAbilitySystemComponent* ASC, FGameplayTag Tag, float& Value) const
+{
+    const auto Attribute = FindGASAttribute(Tag);
+    if (!ASC || !Attribute.IsValid() || !ASC->HasAttributeSetForAttribute(Attribute)) return false;
+    Value = ASC->GetNumericAttribute(Attribute);
+    return FMath::IsFinite(Value);
+}
 
-	for (const FMassGASOutboundEffectMapping& Entry : Outbound)
-	{
-		if (!ExternalTargetSubsystem->RegisterExternalOutputRoute(Entry.SemanticTag))
-		{
-			ReleaseRoutes();
-			OutboundMappingIndices.Reset();
-			InboundMappingIndices.Reset();
-			InboundEffectIds.Reset();
-			return false;
-		}
-		RegisteredRouteTags.Add(Entry.SemanticTag);
-	}
-	return true;
+bool UMassGASSubsystem::ReadMassAttribute(FMassEntityHandle Entity, FGameplayTag Tag, float& Value) const
+{
+    if (!EntitySubsystem || !MassSubsystem || !EntitySubsystem->GetEntityManager().IsEntityValid(Entity)) return false;
+    const auto* Unit = EntitySubsystem->GetEntityManager().GetFragmentDataPtr<FMassUnitFragment>(Entity);
+    FMassAttributeHandle Handle;
+    return Unit && MassSubsystem->ResolveAttributeHandle(Unit->AttributeLayoutId, Tag, Handle)
+        && MassSubsystem->GetAttribute(Entity, Handle, Value) && FMath::IsFinite(Value);
+}
+
+bool UMassGASSubsystem::CaptureSource(const UMassEffectExecution& Execution, UAbilitySystemComponent* ASC,
+    FMassEntityHandle Entity, FMassEffectExecutionContext& Context) const
+{
+    Context.bSourceCaptured = true;
+    Context.SourceAttributeCount = 0;
+    if (!ASC && Entity.IsSet())
+        for (const auto& Endpoint : Endpoints)
+            if (Endpoint.ProxyEntity == Entity) { ASC = Endpoint.AbilitySystem.Get(); break; }
+    for (const auto& Attribute : Execution.AttributeBindings)
+    {
+        if (!Attribute.bSource) continue;
+        float Value = 0;
+        const bool bRead = ASC ? ReadGASAttribute(ASC, Attribute.AttributeTag, Value)
+            : ReadMassAttribute(Entity, Attribute.AttributeTag, Value);
+        if (!bRead) { if (Attribute.bOptional) continue; return false; }
+        if (Context.SourceAttributeCount >= Massbility::MaxExecutionAttributes) return false;
+        const auto Index = Context.SourceAttributeCount++;
+        Context.SourceAttributeTags[Index] = Attribute.AttributeTag;
+        Context.SourceAttributeValues[Index] = Value;
+    }
+    return true;
 }
 
 void UMassGASSubsystem::ReleaseRoutes()
@@ -331,74 +356,56 @@ void UMassGASSubsystem::FlushOutboundRequests()
 
 bool UMassGASSubsystem::ApplyOutboundRequest(const FMassExternalOutputRequest& Request)
 {
-	// 这是 Mass 输出转换为原生 GameplayEffectSpec 的唯一 MassGAS 路径。
-	// Mass 核心模块不会包含 GameplayAbilities 依赖。
-	UAbilitySystemComponent* TargetAbilitySystem = ResolveAbilitySystem(Request.Target);
-	if (!TargetAbilitySystem)
-	{
-		++Stats.OutboundRejectedInvalidTarget;
-		return false;
-	}
-	const FMassCompiledOutput* Output = OutputSubsystem ? OutputSubsystem->FindOutput(Request.OutputId) : nullptr;
-	if (!Output)
-	{
-		++Stats.OutboundSpecFailures;
-		return false;
-	}
-	const int32* MappingIndex = OutboundMappingIndices.Find(Output->SemanticTag);
-	if (!MappingIndex || !MappingAsset || !MappingAsset->GetOutboundMappings().IsValidIndex(*MappingIndex))
-	{
-		++Stats.OutboundRejectedNoMapping;
-		return false;
-	}
-	const FMassGASOutboundEffectMapping& Mapping = MappingAsset->GetOutboundMappings()[*MappingIndex];
-	AMassGASBridgeActor* SourceActor = GetOrCreateBridgeActor();
-	UAbilitySystemComponent* SourceAbilitySystem = SourceActor ? SourceActor->GetAbilitySystemComponent() : nullptr;
-	if (!SourceAbilitySystem)
-	{
-		++Stats.OutboundSpecFailures;
-		return false;
-	}
-
-	FMassGASGameplayEffectContext* MassContext = new FMassGASGameplayEffectContext();
-	MassContext->SourceMassEntity = Request.Source;
-	MassContext->SemanticTag = Output->SemanticTag;
-	const float FinalScale = Output->MagnitudeScale * Request.MagnitudeScale;
-	MassContext->RawMagnitude = Output->Type == EMassAbilityOutputType::Damage
-		? Output->Damage * FinalScale : FinalScale;
-	MassContext->Origin = Request.Origin;
-	MassContext->Direction = Request.Direction;
-	MassContext->SimulationTick = Request.SimulationTick;
-	MassContext->AddInstigator(SourceActor, SourceActor);
-	FGameplayEffectContextHandle ContextHandle(MassContext);
-	FGameplayEffectSpecHandle SpecHandle = SourceAbilitySystem->MakeOutgoingSpec(
-		Mapping.GameplayEffectClass, Mapping.GameplayEffectLevel, ContextHandle);
-	if (!SpecHandle.IsValid() || !SpecHandle.Data.IsValid())
-	{
-		++Stats.OutboundSpecFailures;
-		return false;
-	}
-	SpecHandle.Data->AddDynamicAssetTag(Output->SemanticTag);
-	if (Mapping.MagnitudeSetByCallerTag.IsValid())
-	{
-		float SetByCallerMagnitude = MassContext->RawMagnitude;
-		if (Mapping.SourceMassSetByCallerTag.IsValid())
-		{
-			for (uint8 Index = 0; Index < Request.SetByCallerCount; ++Index)
-			{
-				const FMassEffectSetByCallerValue& Value = Request.SetByCallerValues[Index];
-				if (Value.DataTag == Mapping.SourceMassSetByCallerTag)
-				{
-					SetByCallerMagnitude = Value.Value * FinalScale;
-					break;
-				}
-			}
-		}
-		SpecHandle.Data->SetSetByCallerMagnitude(Mapping.MagnitudeSetByCallerTag, SetByCallerMagnitude);
-	}
-	SourceAbilitySystem->ApplyGameplayEffectSpecToTarget(*SpecHandle.Data.Get(), TargetAbilitySystem);
-	++Stats.OutboundSpecsApplied;
-	return true;
+    auto* Target = ResolveAbilitySystem(Request.Target);
+    const auto* Output = OutputSubsystem ? OutputSubsystem->FindOutput(Request.OutputId) : nullptr;
+    const auto* Effect = Output && EffectSubsystem ? EffectSubsystem->FindEffectTemplate(Output->EffectId) : nullptr;
+    const int32* Index = Output ? OutboundMappingIndices.Find(Output->SemanticTag) : nullptr;
+    if (!Target || !Effect || !BridgeDefinition || !Index || Request.SetByCallerCount > Massbility::MaxEffectSetByCallerValues)
+        return false;
+    const auto& Entry = BridgeDefinition->Executions[*Index];
+    // No hidden scale semantics, partial modifier conversion or lifecycle conversion.
+    if (Effect->DurationPolicy != EMassEffectDurationPolicy::Instant || Effect->PeriodTicks != 0
+        || !Effect->Modifiers.IsEmpty() || Effect->Executions.Num() != 1
+        || Effect->Executions[0].Timing != EMassExecutionTiming::OnApplication
+        || !Effect->Executions[0].Execution->IsA(Entry.MassExecution->GetClass())
+        || Output->MagnitudeScale != 1.0f || Request.MagnitudeScale != 1.0f)
+    { ++Stats.OutboundRejectedNoMapping; return false; }
+    // Configured strategy state must agree; skill variation belongs in parameters.
+    const bool* Compatible = OutboundContractCache.Find(Output->EffectId.Value);
+    if (!Compatible)
+    {
+        OutboundContractCache.Add(Output->EffectId.Value,
+            Effect->Executions[0].Execution->HasSameConfiguration(*Entry.MassExecution));
+        Compatible = OutboundContractCache.Find(Output->EffectId.Value);
+    }
+    if (!*Compatible) return false;
+    auto* Actor = GetOrCreateBridgeActor();
+    auto* SourceASC = Actor ? Actor->GetAbilitySystemComponent() : nullptr;
+    if (!SourceASC) return false;
+    auto* Context = new FMassGASGameplayEffectContext();
+    FGameplayEffectContextHandle ContextHandle(Context);
+    Context->SourceMassEntity = Request.Source;
+    Context->SemanticTag = Entry.ExecutionTag;
+    Context->Origin = Request.Origin; Context->Direction = Request.Direction;
+    Context->SimulationTick = Request.SimulationTick;
+    Context->AddInstigator(Actor, Actor);
+    if (!CaptureSource(*Entry.MassExecution, nullptr, Request.Source, Context->SourceSnapshot)) return false;
+    auto Spec = SourceASC->MakeOutgoingSpec(UMassGASBridgeGameplayEffect::StaticClass(), 1.0f, ContextHandle);
+    if (!Spec.IsValid()) return false;
+    for (const auto& Parameter : Entry.MassExecution->Parameters)
+        Spec.Data->SetSetByCallerMagnitude(Parameter.DataTag, Parameter.DefaultValue);
+    TSet<FGameplayTag> Seen;
+    for (uint8 I = 0; I < Request.SetByCallerCount; ++I)
+    {
+        const auto& Value = Request.SetByCallerValues[I];
+        if (!FMath::IsFinite(Value.Value) || Seen.Contains(Value.DataTag)
+            || !Entry.MassExecution->Parameters.ContainsByPredicate([&](const auto& P) { return P.DataTag == Value.DataTag; })) return false;
+        Seen.Add(Value.DataTag);
+        Spec.Data->SetSetByCallerMagnitude(Value.DataTag, Value.Value);
+    }
+    SourceASC->ApplyGameplayEffectSpecToTarget(*Spec.Data, Target);
+    ++Stats.OutboundSpecsApplied;
+    return true;
 }
 
 AMassGASBridgeActor* UMassGASSubsystem::GetOrCreateBridgeActor()
@@ -452,77 +459,54 @@ void UMassGASSubsystem::RemoveEndpointAt(const int32 Index)
 }
 
 bool UMassGASSubsystem::ApplyGameplayEffectSpecToMassTarget(const FGameplayEffectSpec& Spec,
-	const FMassEntityHandle Target, const FHitResult* OptionalHitResult)
+    const FMassEntityHandle Target, const FHitResult* Hit)
 {
-	// GAS TargetData 从这里进入权威端；将其转换为已有的 Mass 战斗或效果队列，
-	// 不在此处直接修改 Mass Fragment。
-	++Stats.InboundSpecsReceived;
-	if (!GetWorld() || GetWorld()->GetNetMode() == NM_Client || !Spec.Def || !EntitySubsystem
-		|| !EntitySubsystem->GetEntityManager().IsEntityValid(Target)
-		|| !MappingAsset || !EffectSubsystem || !CombatSubsystem)
-	{
-		return false;
-	}
-	const FMassStateFragment* State =
-		EntitySubsystem->GetEntityManager().GetFragmentDataPtr<FMassStateFragment>(Target);
-	if (!State || !EnumHasAnyFlags(State->StateFlags, EMassStateFlags::Targetable)
-		|| EnumHasAnyFlags(State->StateFlags, EMassStateFlags::Dying | EMassStateFlags::Dead))
-	{
-		return false;
-	}
-	const int32* MappingIndex = InboundMappingIndices.Find(Spec.Def->GetClass());
-	if (!MappingIndex || !MappingAsset->GetInboundMappings().IsValidIndex(*MappingIndex))
-	{
-		++Stats.InboundRejectedNoMapping;
-		return false;
-	}
-	const FMassGASInboundEffectMapping& Mapping = MappingAsset->GetInboundMappings()[*MappingIndex];
-	const float Magnitude = Mapping.MagnitudeSetByCallerTag.IsValid()
-		? Spec.GetSetByCallerMagnitude(Mapping.MagnitudeSetByCallerTag, false, Mapping.DefaultMagnitude)
-		: Mapping.DefaultMagnitude;
-	if (!FMath::IsFinite(Magnitude) || Magnitude <= 0.0f)
-	{
-		return false;
-	}
-
-	FMassEntityHandle Source;
-	if (UAbilitySystemComponent* SourceASC = Spec.GetContext().GetInstigatorAbilitySystemComponent())
-	{
-		const int32 SourceIndex = FindEndpointIndex(SourceASC);
-		if (SourceIndex != INDEX_NONE)
-		{
-			Source = Endpoints[SourceIndex].ProxyEntity;
-		}
-	}
-	const FVector Origin = OptionalHitResult ? OptionalHitResult->TraceStart : Spec.GetContext().GetOrigin();
-	const FVector HitLocation = OptionalHitResult ? OptionalHitResult->ImpactPoint : Origin;
-	const FVector Direction = (HitLocation - Origin).GetSafeNormal();
-	if (Mapping.Policy == EMassGASInboundPolicy::Damage)
-	{
-		if (CombatSubsystem->QueueDamage(Target, Magnitude, Source, {}, Origin, Direction))
-		{
-			++Stats.InboundAppliedAsDamage;
-			return true;
-		}
-		return false;
-	}
-	FMassEffectSpec MassSpec;
-	MassSpec.Target = Target;
-	MassSpec.Source = Source;
-	MassSpec.EffectId = InboundEffectIds.IsValidIndex(*MappingIndex) ? InboundEffectIds[*MappingIndex] : FMassEffectId();
-	if (Mapping.TargetMassSetByCallerTag.IsValid())
-	{
-		MassSpec.SetSetByCallerMagnitude(Mapping.TargetMassSetByCallerTag, Magnitude);
-	}
-	else
-	{
-		// 为已有 Mapping 保持兼容：未配置目标参数名时仍把 GAS 数值当作通用倍率。
-		MassSpec.MagnitudeScale = Magnitude;
-	}
-	if (MassSpec.EffectId.IsValid() && EffectSubsystem->QueueEffectSpec(MassSpec))
-	{
-		++Stats.InboundAppliedAsEffect;
-		return true;
-	}
-	return false;
+    ++Stats.InboundSpecsReceived;
+    if (!IsInGameThread() || !GetWorld() || GetWorld()->GetNetMode() == NM_Client || !Spec.Def
+        || !EntitySubsystem || !EntitySubsystem->GetEntityManager().IsEntityValid(Target)
+        || !BridgeDefinition || !EffectSubsystem) return false;
+    const auto* State = EntitySubsystem->GetEntityManager().GetFragmentDataPtr<FMassStateFragment>(Target);
+    if (!State || !EnumHasAnyFlags(State->StateFlags, EMassStateFlags::Targetable)
+        || EnumHasAnyFlags(State->StateFlags, EMassStateFlags::Dying | EMassStateFlags::Dead)) return false;
+    // Components can add requirements, immunity, extra effects or cues which Mass cannot translate.
+    const auto* Components = FindFProperty<FArrayProperty>(UGameplayEffect::StaticClass(), TEXT("GEComponents"));
+    if (!Components) return false;
+    FScriptArrayHelper ComponentArray(Components, Components->ContainerPtrToValuePtr<void>(Spec.Def));
+    const auto* ObjectProperty = CastFieldChecked<FObjectPropertyBase>(Components->Inner);
+    for (int32 I = 0; I < ComponentArray.Num(); ++I)
+    {
+        const UObject* Component = ObjectProperty->GetObjectPropertyValue(ComponentArray.GetRawPtr(I));
+        if (Component && !Component->IsA<UAssetTagsGameplayEffectComponent>()) return false;
+    }
+    if (Spec.Def->DurationPolicy != EGameplayEffectDurationType::Instant || Spec.GetPeriod() != 0
+        || !Spec.Def->Modifiers.IsEmpty() || !Spec.Def->GameplayCues.IsEmpty() || Spec.Def->Executions.Num() != 1
+        || !Spec.Def->Executions[0].PassedInTags.IsEmpty()
+        || !Spec.Def->Executions[0].CalculationModifiers.IsEmpty()
+        || !Spec.Def->Executions[0].ConditionalGameplayEffects.IsEmpty())
+    { ++Stats.InboundRejectedNoMapping; return false; }
+    const auto* Index = InboundMappingIndices.Find(Spec.Def->Executions[0].CalculationClass.Get());
+    if (!Index) { ++Stats.InboundRejectedNoMapping; return false; }
+    const auto& Entry = BridgeDefinition->Executions[*Index];
+    FMassEffectSpec Request;
+    Request.Target = Target;
+    Request.EffectId = InboundEffectIds[*Index];
+    auto* SourceASC = Spec.GetContext().GetInstigatorAbilitySystemComponent();
+    Request.Source = ResolveProxyEntity(SourceASC);
+    if (SourceASC && !Request.Source.IsSet()) return false;
+    Request.ExecutionContext.Origin = Hit ? Hit->TraceStart : Spec.GetContext().GetOrigin();
+    Request.ExecutionContext.Direction = Hit ? (Hit->ImpactPoint - Hit->TraceStart).GetSafeNormal() : FVector::ZeroVector;
+    Request.ExecutionContext.RequestTick = MassSubsystem->GetSimulationClock().GetCurrentTick();
+    if (!CaptureSource(*Entry.MassExecution, SourceASC, {}, Request.ExecutionContext)) return false;
+    if (!Spec.SetByCallerNameMagnitudes.IsEmpty()) return false;
+    for (const auto& Value : Spec.SetByCallerTagMagnitudes)
+        if (!FMath::IsFinite(Value.Value) || !Entry.MassExecution->Parameters.ContainsByPredicate(
+            [&](const auto& P) { return P.DataTag == Value.Key; })) return false;
+    for (const auto& Parameter : Entry.MassExecution->Parameters)
+    {
+        const float Value = Spec.GetSetByCallerMagnitude(Parameter.DataTag, false, Parameter.DefaultValue);
+        if (!FMath::IsFinite(Value) || !Request.SetSetByCallerMagnitude(Parameter.DataTag, Value)) return false;
+    }
+    if (!EffectSubsystem->QueueEffectSpec(Request)) return false;
+    ++Stats.InboundAppliedAsEffect;
+    return true;
 }

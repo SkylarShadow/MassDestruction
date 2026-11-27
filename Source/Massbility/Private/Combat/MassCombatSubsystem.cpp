@@ -18,7 +18,6 @@ void UMassCombatSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 	EntitySubsystem = Collection.InitializeDependency<UMassEntitySubsystem>();
 	MassSubsystem = Collection.InitializeDependency<UMassRuntimeSubsystem>();
-	PendingDamageRequests.Reserve(256);
 	PendingDeathCandidates.Reserve(64);
 	DeathEvents.Reserve(64);
 }
@@ -28,7 +27,6 @@ void UMassCombatSubsystem::Deinitialize()
 	DeathEvents.Reset();
 	DeathEventsTick = MAX_uint32;
 	PendingDeathCandidates.Reset();
-	PendingDamageRequests.Reset();
 	MassSubsystem = nullptr;
 	EntitySubsystem = nullptr;
 	Super::Deinitialize();
@@ -50,24 +48,6 @@ UMassCombatSubsystem* UMassCombatSubsystem::Get(const UObject* WorldContextObjec
 		return World->GetSubsystem<UMassCombatSubsystem>();
 	}
 	return nullptr;
-}
-
-//从外部提交基础伤害
-bool UMassCombatSubsystem::QueueDamage(const FMassEntityHandle Target, const float Damage,
-	const FMassEntityHandle Source, const FMassEffectId EffectId, const FVector Origin, const FVector Direction)
-{
-	if (!Target.IsSet() || !FMath::IsFinite(Damage) || Damage <= 0.0f)
-	{
-		return false;
-	}
-	FMassDamageRequest& Request = PendingDamageRequests.AddDefaulted_GetRef();
-	Request.Target = Target;
-	Request.Context.Source = Source;
-	Request.Context.EffectId = EffectId;
-	Request.Context.RawMagnitude = Damage;
-	Request.Context.Origin = Origin;
-	Request.Context.Direction = Direction.GetSafeNormal();
-	return true;
 }
 
 // 转移并清空待消费的死亡事件。
@@ -110,29 +90,6 @@ void UMassCombatSubsystem::RecordAppliedDamage(const FMassEntityHandle Target, F
 	}
 }
 
-//消费PendingDamageRequests，伤害结算
-void UMassCombatSubsystem::FlushDamageRequests(FMassEntityManager& EntityManager, const uint32 CurrentTick)
-{
-	for (const FMassDamageRequest& Request : PendingDamageRequests)
-	{
-		if (!EntityManager.IsEntityValid(Request.Target))
-		{
-			continue;
-		}
-		FMassVitalFragment* Vitals = EntityManager.GetFragmentDataPtr<FMassVitalFragment>(Request.Target);
-		FMassCombatFragment* Combat = EntityManager.GetFragmentDataPtr<FMassCombatFragment>(Request.Target);
-		FMassStateFragment* State = EntityManager.GetFragmentDataPtr<FMassStateFragment>(Request.Target);
-		if (!Vitals || !Combat || !State || EnumHasAnyFlags(State->StateFlags, EMassStateFlags::Dying | EMassStateFlags::Dead))
-		{
-			continue;
-		}
-		const float PreviousHealth = Vitals->Health;
-		Vitals->Health = FMath::Clamp(Vitals->Health - Request.Context.RawMagnitude, 0.0f, Vitals->MaxHealth);
-		RecordAppliedDamage(Request.Target, *Combat, Request.Context.Source, Request.Context.EffectId,
-			PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick);
-	}
-	PendingDamageRequests.Reset();
-}
 //死亡确认
 void UMassCombatSubsystem::ResolveDeathCandidates(FMassEntityManager& EntityManager, FMassExecutionContext& Context, const uint32 CurrentTick)
 {

@@ -57,7 +57,9 @@ public:
 	int32 GetPendingRequestCount() const { return PendingRequests.Num(); }
 
 private:
+    friend class FMassGASBridgeIntegrationTest;
 	friend class UMassEffectProcessor;
+	friend class FMassEffectExecutionTest;
 	friend class UMassEffectApplyProcessor;
 
 	/** 编译 Definition 的通用部分；属性 Tag 到 Handle 的解析留给 Variant 编译。 */
@@ -87,6 +89,14 @@ private:
 		const TStaticArray<float, Massbility::MaxEffectSetByCallerValues>& SetByCallerValues,
 		const FMassUnitFragment& Unit, FMassVitalFragment& Vitals,
 		FMassAttributeFragment& Attributes) const;
+
+    /** Modifiers run first, then executions in asset order; the entire evaluation commits atomically. */
+    bool ApplyEvaluation(const FMassCompiledEffect& Effect, EMassModifierTiming Timing,
+        float ConstantScale, float ParameterScale, uint8 ParameterMask,
+        const TStaticArray<float, Massbility::MaxEffectSetByCallerValues>& Values,
+        const FMassUnitFragment& Unit, FMassVitalFragment& Vitals, FMassAttributeFragment& Attributes,
+        FMassEntityHandle Source, FMassEntityHandle Target, const FMassEffectExecutionContext& ExecutionContext,
+        uint32 CurrentTick) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMassEntitySubsystem> EntitySubsystem;

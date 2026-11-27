@@ -45,6 +45,10 @@ public:
 	const FMassCompiledAbility* FindAbility(FMassAbilityId AbilityId) const;
 	const FMassCompiledAbilityLoadout* FindLoadout(uint16 LoadoutId) const;
 	const FMassAbilityStats& GetStats() const { return Stats; }
+	/** Pure execution rules shared by the ability pipeline and project-side verification. */
+	static EMassOutputRelationPolicy ResolveOutputRelation(EMassAbilityHitTargetPolicy HitPolicy, EMassAbilityTargetPolicy ActivationPolicy);
+	static bool AdvanceTimedEvents(FMassAbilityFragment& State, const FMassCompiledAbility& Ability,
+		uint32 CurrentTick, TFunctionRef<bool(uint8)> FireEvent);
 
 private:
 	friend class UMassAbilityProcessor;

@@ -8,7 +8,6 @@
 #include "MassOutputSubsystem.generated.h"
 
 class UMassEntitySubsystem;
-class UMassCombatSubsystem;
 class UMassEffectSubsystem;
 class UMassExternalTargetSubsystem;
 class UMassRuntimeSubsystem;
@@ -37,6 +36,7 @@ public:
 	const FMassOutputStats& GetStats() const { return Stats; }
 
 private:
+    friend class FMassGASBridgeIntegrationTest;
 	friend class UMassOutputProcessor;
 
 	void FlushRequests(FMassEntityManager& EntityManager, uint32 CurrentTick);
@@ -53,8 +53,6 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMassEffectSubsystem> EffectSubsystem;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UMassCombatSubsystem> CombatSubsystem;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMassExternalTargetSubsystem> ExternalTargetSubsystem;

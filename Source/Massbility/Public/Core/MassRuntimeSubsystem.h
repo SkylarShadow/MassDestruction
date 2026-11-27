@@ -59,6 +59,7 @@ public:
 private:
 	friend struct FMassEntityFactory;
 	friend struct FMassAttributeAccess;
+	friend class FMassEffectExecutionTest;
 	friend class UMassEffectSubsystem;
 	friend class UMassDeathProcessor;
 

@@ -1,6 +1,7 @@
 // Copyright MassDestruction. All Rights Reserved.
 
 #include "Effect/MassEffectDefinition.h"
+#include "Effect/MassEffectExecution.h"
 
 bool UMassEffectDefinition::Validate(FString& OutError) const
 {
@@ -64,5 +65,19 @@ bool UMassEffectDefinition::Validate(FString& OutError) const
 			return false;
 		}
 	}
+
+    if (Executions.Num() > Massbility::MaxEffectExecutions)
+    { OutError = TEXT("Too many executions."); return false; }
+    // Per-stack source/context/captures are not stored. Reject reapplication rather than silently combining nonlinear calculations.
+    if (!Executions.IsEmpty() && DurationPolicy != EMassEffectDurationPolicy::Instant
+        && StackPolicy != EMassEffectStackPolicy::Reject)
+    { OutError = TEXT("Persistent effects with executions currently require Reject stacking."); return false; }
+    for (const auto& Entry : Executions)
+    {
+        if (!Entry.Execution || !Entry.Execution->Validate(OutError))
+        { if (OutError.IsEmpty()) OutError = TEXT("Null execution strategy."); return false; }
+        if (Entry.Timing == EMassExecutionTiming::Periodic && (PeriodSeconds <= 0 || DurationPolicy == EMassEffectDurationPolicy::Instant))
+        { OutError = TEXT("Periodic execution requires a persistent effect with a period."); return false; }
+    }
 	return true;
 }

@@ -47,7 +47,6 @@ void UMassDeathProcessor::Execute(FMassEntityManager& EntityManager, FMassExecut
 	}
 	const uint32 CurrentTick = CoreSubsystem->GetSimulationClock().GetCurrentTick();
 	CombatSubsystem->BeginDeathEventTick(CurrentTick);
-	CombatSubsystem->FlushDamageRequests(EntityManager, CurrentTick);
 	CombatSubsystem->ResolveDeathCandidates(EntityManager, Context, CurrentTick);
 
 	DyingQuery.ForEachEntityChunk(Context, [CoreSubsystem, CurrentTick](FMassExecutionContext& ChunkContext)

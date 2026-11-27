@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameplayEffectTypes.h"
 #include "Mass/EntityHandle.h"
+#include "Effect/MassEffectExecutionTypes.h"
 
 #include "MassGASGameplayEffectContext.generated.h"
 
@@ -16,10 +17,10 @@ struct MASSBILITYGAS_API FMassGASGameplayEffectContext : public FGameplayEffectC
 
 	/** 仅权威端有效的来源身份；有意不参与网络序列化。 */
 	FMassEntityHandle SourceMassEntity;
-	/** GAS 映射资产使用的稳定语义输出键。 */
+	/** Registered execution identity, not a GE asset identity. */
 	FGameplayTag SemanticTag;
-	/** 原生 GameplayEffect 应用 Modifier 前的最终原始强度。 */
-	float RawMagnitude = 0.0f;
+	/** Authority-only source attributes captured at bridge submission. */
+	FMassEffectExecutionContext SourceSnapshot;
 	/** 输出产生时记录的世界空间起点和方向。 */
 	FVector_NetQuantize10 Origin = FVector::ZeroVector;
 	FVector_NetQuantizeNormal Direction = FVector::ForwardVector;

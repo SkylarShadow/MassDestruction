@@ -3,10 +3,10 @@
 
 #include "Output/MassOutputSubsystem.h"
 
-#include "Combat/MassCombatSubsystem.h"
 #include "Core/MassRuntimeSettings.h"
 #include "Core/MassRuntimeSubsystem.h"
 #include "Effect/MassEffectSubsystem.h"
+#include "Effect/MassEffectExecution.h"
 #include "Engine/Engine.h"
 #include "Entity/MassFragments.h"
 #include "External/MassExternalTargetFragments.h"
@@ -22,7 +22,6 @@ void UMassOutputSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	EntitySubsystem = Collection.InitializeDependency<UMassEntitySubsystem>();
 	MassSubsystem = Collection.InitializeDependency<UMassRuntimeSubsystem>();
 	EffectSubsystem = Collection.InitializeDependency<UMassEffectSubsystem>();
-	CombatSubsystem = Collection.InitializeDependency<UMassCombatSubsystem>();
 	ExternalTargetSubsystem = Collection.InitializeDependency<UMassExternalTargetSubsystem>();
 	const UMassRuntimeSettings* Settings = GetDefault<UMassRuntimeSettings>();
 	MaxPendingRequests = Settings ? FMath::Max(1, Settings->MaxPendingOutputRequests) : 4096;
@@ -37,7 +36,6 @@ void UMassOutputSubsystem::Deinitialize()
 	CompiledOutputs.Reset();
 	Stats = {};
 	ExternalTargetSubsystem = nullptr;
-	CombatSubsystem = nullptr;
 	EffectSubsystem = nullptr;
 	MassSubsystem = nullptr;
 	EntitySubsystem = nullptr;
@@ -67,9 +65,7 @@ UMassOutputSubsystem* UMassOutputSubsystem::Get(const UObject* WorldContextObjec
 FMassOutputId UMassOutputSubsystem::RegisterOutput(const FMassOutputRegistration& Registration)
 {
 	// 注册输出描述，后续请求只携带 OutputId，避免热路径读取资产。
-	const bool bPayloadValid = Registration.Type == EMassAbilityOutputType::Effect
-		? Registration.EffectId.IsValid()
-		: FMath::IsFinite(Registration.Damage) && Registration.Damage > 0.0f;
+	const bool bPayloadValid = Registration.EffectId.IsValid();
 	if (!bPayloadValid || !FMath::IsFinite(Registration.MagnitudeScale)
 		|| Registration.MagnitudeScale <= 0.0f || Registration.SetByCallerCount > Massbility::MaxEffectSetByCallerValues
 		|| CompiledOutputs.Num() >= Massbility::InvalidId)
@@ -89,7 +85,42 @@ FMassOutputId UMassOutputSubsystem::RegisterOutput(const FMassOutputRegistration
 
 	FMassCompiledOutput Compiled;
 	static_cast<FMassOutputRegistration&>(Compiled) = Registration;
-	Compiled.OutputId.Value = static_cast<uint16>(CompiledOutputs.Num());
+	const FMassCompiledEffectTemplate* Effect = EffectSubsystem
+		? EffectSubsystem->FindEffectTemplate(Registration.EffectId) : nullptr;
+	if (!Effect)
+	{
+		return {};
+	}
+	// Freeze all defaults at registration so Mass and external GAS targets receive the same values.
+	Compiled.SetByCallerCount = Effect->SetByCallerTagCount;
+	for (uint8 Index = 0; Index < Compiled.SetByCallerCount; ++Index)
+	{
+		Compiled.SetByCallerValues[Index].DataTag = Effect->SetByCallerTags[Index];
+		Compiled.SetByCallerValues[Index].Value = Effect->ParameterDefaults[Index];
+	}
+	uint8 SeenParameters = 0;
+	for (uint8 Index = 0; Index < Registration.SetByCallerCount; ++Index)
+	{
+		const auto& Value = Registration.SetByCallerValues[Index];
+		bool bFound = false;
+		for (uint8 ParameterIndex = 0; ParameterIndex < Compiled.SetByCallerCount; ++ParameterIndex)
+		{
+			if (Compiled.SetByCallerValues[ParameterIndex].DataTag == Value.DataTag)
+			{
+				if ((SeenParameters & (1u << ParameterIndex)) != 0) return {};
+				SeenParameters |= 1u << ParameterIndex;
+				Compiled.SetByCallerValues[ParameterIndex].Value = Value.Value;
+				bFound = true;
+				break;
+			}
+		}
+		if (!bFound) return {};
+	}
+	// Execution identity is independent of the source Effect asset.
+    if (Effect->DurationPolicy == EMassEffectDurationPolicy::Instant && Effect->Modifiers.IsEmpty()
+        && Effect->Executions.Num() == 1 && Effect->Executions[0].Execution->ExecutionTag.IsValid())
+        Compiled.SemanticTag = Effect->Executions[0].Execution->ExecutionTag;
+    Compiled.OutputId.Value = static_cast<uint16>(CompiledOutputs.Num());
 	CompiledOutputs.Add(Compiled);
 	++Stats.DefinitionsRegistered;
 	return Compiled.OutputId;
@@ -140,6 +171,17 @@ bool UMassOutputSubsystem::QueueOutputs(const TConstArrayView<FMassOutputRequest
 			RecordFailure(EMassOutputFailure::InvalidOutput);
 			return false;
 		}
+        if (Request.SetByCallerCount > Massbility::MaxEffectSetByCallerValues) return false;
+        TSet<FGameplayTag> Seen;
+        for (uint8 I = 0; I < Request.SetByCallerCount; ++I)
+        {
+            const auto& Value = Request.SetByCallerValues[I];
+            bool bKnown = false;
+            for (uint8 J = 0; J < Output->SetByCallerCount; ++J)
+                bKnown |= Output->SetByCallerValues[J].DataTag == Value.DataTag;
+            if (!bKnown || !FMath::IsFinite(Value.Value) || Seen.Contains(Value.DataTag)) return false;
+            Seen.Add(Value.DataTag);
+        }
 		if (!Request.Target.IsSet())
 		{
 			RecordFailure(EMassOutputFailure::InvalidTarget);
@@ -165,7 +207,7 @@ bool UMassOutputSubsystem::QueueOutputs(const TConstArrayView<FMassOutputRequest
 
 void UMassOutputSubsystem::FlushRequests(FMassEntityManager& EntityManager, const uint32 CurrentTick)
 {
-	// 按输出类型分发到 Combat、Effect 或 ExternalTarget 子系统。
+	// 按输出类型分发到 Effect 或 ExternalTarget 子系统。
 	for (const FMassOutputRequest& Request : PendingRequests)
 	{
 		const EMassOutputFailure Failure = Dispatch(EntityManager, Request, CurrentTick);
@@ -246,6 +288,12 @@ EMassOutputFailure UMassOutputSubsystem::Dispatch(FMassEntityManager& EntityMana
 		}
 	}
 
+    auto Values = Output->SetByCallerValues;
+    for (uint8 I = 0; I < Request.SetByCallerCount; ++I)
+        for (uint8 J = 0; J < Output->SetByCallerCount; ++J)
+            if (Values[J].DataTag == Request.SetByCallerValues[I].DataTag)
+                Values[J].Value = Request.SetByCallerValues[I].Value;
+
 	if (const FMassExternalTargetFragment* External =
 		EntityManager.GetFragmentDataPtr<FMassExternalTargetFragment>(Request.Target))
 	{
@@ -263,7 +311,7 @@ EMassOutputFailure UMassOutputSubsystem::Dispatch(FMassEntityManager& EntityMana
 		ExternalRequest.OutputId = Request.OutputId;
 		ExternalRequest.MagnitudeScale = Request.MagnitudeScale;
 		ExternalRequest.SetByCallerCount = Output->SetByCallerCount;
-		ExternalRequest.SetByCallerValues = Output->SetByCallerValues;
+		ExternalRequest.SetByCallerValues = Values;
 		ExternalRequest.Origin = Request.Origin;
 		ExternalRequest.Direction = Request.Direction.GetSafeNormal();
 		ExternalRequest.SimulationTick = Request.SimulationTick != 0 ? Request.SimulationTick : CurrentTick;
@@ -278,23 +326,18 @@ EMassOutputFailure UMassOutputSubsystem::Dispatch(FMassEntityManager& EntityMana
 	const float FinalScale = Output->MagnitudeScale * Request.MagnitudeScale;
 	const FMassEntityHandle ResolvedSource = bSourceValid ? Request.Source : FMassEntityHandle();
 	bool bAccepted = false;
-	if (Output->Type == EMassAbilityOutputType::Effect)
 	{
 		FMassEffectSpec Spec;
 		Spec.Target = Request.Target;
 		Spec.Source = ResolvedSource;
 		Spec.EffectId = Output->EffectId;
 		Spec.MagnitudeScale = FinalScale;
+		Spec.ExecutionContext = {Request.Origin, Request.Direction.GetSafeNormal(), Request.SimulationTick != 0 ? Request.SimulationTick : CurrentTick};
 		for (uint8 Index = 0; Index < Output->SetByCallerCount; ++Index)
 		{
-			Spec.SetSetByCallerMagnitude(Output->SetByCallerValues[Index].DataTag, Output->SetByCallerValues[Index].Value);
+			Spec.SetSetByCallerMagnitude(Values[Index].DataTag, Values[Index].Value);
 		}
 		bAccepted = EffectSubsystem && EffectSubsystem->QueueEffectSpec(Spec);
-	}
-	else
-	{
-		bAccepted = CombatSubsystem && CombatSubsystem->QueueDamage(Request.Target, Output->Damage * FinalScale,
-			ResolvedSource, Output->EffectId, Request.Origin, Request.Direction);
 	}
 	if (!bAccepted)
 	{

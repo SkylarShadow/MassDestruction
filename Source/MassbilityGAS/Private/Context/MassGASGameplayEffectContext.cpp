@@ -24,7 +24,7 @@ bool FMassGASGameplayEffectContext::NetSerialize(FArchive& Ar, UPackageMap* Map,
 	const bool bBaseResult = FGameplayEffectContext::NetSerialize(Ar, Map, bBaseSuccess);
 	bool bTagSuccess = true;
 	SemanticTag.NetSerialize(Ar, Map, bTagSuccess);
-	Ar << RawMagnitude;
+
 	Ar << Origin;
 	Ar << Direction;
 	Ar << SimulationTick;
@@ -32,6 +32,7 @@ bool FMassGASGameplayEffectContext::NetSerialize(FArchive& Ar, UPackageMap* Map,
 	if (Ar.IsLoading())
 	{
 		SourceMassEntity = {};
+        SourceSnapshot = {};
 	}
 	bOutSuccess = bBaseSuccess && bTagSuccess && !Ar.IsError();
 	return bBaseResult && bOutSuccess;

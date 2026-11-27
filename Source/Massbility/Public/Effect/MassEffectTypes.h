@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Containers/StaticArray.h"
 #include "Core/MassTypes.h"
+#include "Effect/MassEffectExecutionTypes.h"
 #include "GameplayTagContainer.h"
 #include "Mass/EntityHandle.h"
 
@@ -129,6 +130,8 @@ struct MASSBILITY_API FMassCompiledEffectTemplate
 	TStaticArray<FGameplayTag, Massbility::MaxEffectSetByCallerValues> SetByCallerTags;
 	/** 尚未绑定具体 Schema 的 Modifier 定义。 */
 	TArray<FMassEffectModifierDefinition> Modifiers;
+	TArray<FMassEffectExecutionDefinition> Executions;
+	TStaticArray<float, Massbility::MaxEffectSetByCallerValues> ParameterDefaults = {};
 };
 
 /**
@@ -157,6 +160,8 @@ struct MASSBILITY_API FMassCompiledEffect
 	/** 应用期间阻止目标激活的 AbilityTag。 */
 	FMassTagMask BlockedAbilityTags;
 	TStaticArray<FMassCompiledEffectModifier, Massbility::MaxEffectModifiers> Modifiers;
+	uint8 ExecutionCount = 0;
+	TStaticArray<FMassCompiledExecution, Massbility::MaxEffectExecutions> Executions;
 };
 
 /** 一项由调用者在本次效果施加时提供的动态参数。 */
@@ -184,6 +189,7 @@ struct MASSBILITY_API FMassEffectSpec
 	/** 请求应用效果的目标和来源；Source 用于归属、上下文和后续事件。 */
 	FMassEntityHandle Target;
 	FMassEntityHandle Source;
+	FMassEffectExecutionContext ExecutionContext;
 	FMassEffectId EffectId;
 	/** 对所有 Modifier 数值统一施加的倍率。 */
 	float MagnitudeScale = 1.0f;
@@ -242,6 +248,7 @@ struct MASSBILITY_API FMassActiveEffectSlot
 
 	/** 最初施加该效果的来源实体。 */
 	FMassEntityHandle Source;
+	FMassEffectExecutionContext ExecutionContext;
 	/** 当前 Slot 保存的效果实例 ID。 */
 	FMassEffectId EffectId;
 	/** 该实例对应的 Schema 编译变体。 */

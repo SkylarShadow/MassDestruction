@@ -165,3 +165,24 @@ bool FMassAttributeAccess::AddResolved(const FMassCompiledAttributeLayout& Schem
 	return true;
 }
 
+
+bool FMassAttributeAccess::GetResolved(const FMassCompiledAttributeLayout& Schema, const FMassVitalFragment& Vitals,
+    const FMassAttributeFragment& Attributes, FMassAttributeHandle Handle, float& OutValue)
+{
+    OutValue = 0;
+    if (Handle.Storage == EMassAttributeStorage::Vital)
+    {
+        switch (static_cast<EMassVitalAttribute>(Handle.Index))
+        {
+        case EMassVitalAttribute::Health: OutValue = Vitals.Health; break;
+        case EMassVitalAttribute::MaxHealth: OutValue = Vitals.MaxHealth; break;
+        case EMassVitalAttribute::MoveSpeed: OutValue = Vitals.MoveSpeed; break;
+        default: return false;
+        }
+    }
+    else if (Handle.Storage == EMassAttributeStorage::Extended && Handle.Index < Schema.AttributeCount
+        && Handle.Index < Attributes.AttributeCount && Handle.Index < Massbility::MaxExtendedAttributes)
+    { OutValue = Attributes.Values[Handle.Index]; }
+    else { return false; }
+    return FMath::IsFinite(OutValue);
+}

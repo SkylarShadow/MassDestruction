@@ -1,12 +1,36 @@
 # Massbility 属性与效果扩展 TODO
 
+## 当前落地方案（2026-11-26）
+
+- 属性仍使用现有 `UMassAttributeSet`、Vital 和 Extended 槽位；暂不增加资产继承或护盾专用 Fragment。
+- 两种入口：`FMassAttributeAccess::SetClamped/Add` 直接操作数值；`QueueEffectSpec` 通过 Modifier / Execution 操作数值。
+- `UMassEffectDefinition::Executions` 持有 Instanced `UMassEffectExecution` 策略。项目用 C++ 派生类重写 `Execute`，配置有序的 `AttributeBindings` 和 `Parameters`；需要自定义绑定时重写 `Compile`。
+- 策略 UObject 按定义共享，运行时必须只读；每次执行不创建 UObject。属性 Handle 和参数索引按 Effect + Layout 编译，预热可调用 `PrewarmEffectForLayout`。
+- 一个 Effect 最多 4 个 Execution，每个最多 8 个目标属性绑定、8 条 Add 输出；Effect 合计最多 4 个 SetByCaller 参数。参数 Tag 重复但默认值冲突时注册失败。
+- `ReadAttribute` 读取绑定槽位；可选属性缺失返回 false。`ReadParameter` 返回已乘倍率的值，避免策略再次乘 `MagnitudeScale`。来源实体仅提供归属标识，当前不实现 GAS 式来源属性捕获或快照。
+- 同一执行阶段先应用对应 Modifier，再依资产顺序执行策略；策略读取前面步骤的结果。阶段内使用固定大小临时副本，任一步失败则整个阶段不提交。输出通过 `Result.Add(绑定索引, Delta)` 写入，执行器不能直接写目标 Fragment。
+- Execution 支持 OnApplication 和 Periodic；不在移除时反向执行。持续型 Execution 只接受 Reject 叠层。周期按次计算，单槽每帧最多补算 64 次，保留未处理的周期；有限时长只执行严格早于到期 Tick 的周期。
+- `UMassDamageExecution` 提供基础扣血策略，默认参数 Tag 为 `Massbility.Data.Damage`，可在资产中修改参数 Tag/默认值。护盾算法在测试策略中验证，未作为核心玩法加入。
+- 删除独立 `QueueDamage`、伤害队列、Damage Output 和 GAS Damage 入站策略。Output 必须引用 Effect；GAS 入站必须映射 MassEffect。未提供旧资产兼容：既有伤害配置需要重新配置为 Effect。
+- Combat 保留生命损失归属和死亡处理。纯护盾吸收事件、通用事件输出、跨属性约束与自定义 Fragment 访问仍待单独设计。
+
+### 创建即时伤害 Effect
+
+1. 创建 `UMassEffectDefinition` 资产，填写 EffectTag，DurationPolicy 设为 Instant。
+2. 在 Executions 中增加 OnApplication 条目，Execution 选择 Mass Basic Damage Execution。
+3. 在 Ability Output 中引用该 Effect；SetByCallerValues 填写 `Massbility.Data.Damage` 和伤害值，或使用 Execution 参数的默认值。
+4. C++ 调用方注册该 Effect，构建 `FMassEffectSpec`，设置 Target、Source、EffectId，通过 `SetSetByCallerMagnitude` 传伤害值，再调用 `QueueEffectSpec`。
+5. GAS 映射使用相同伤害参数语义。Output 注册时会把 Effect 默认参数与显式覆盖合并，供 Mass 和 GAS 两条目标路径使用。
+
+测试入口：`Massbility.Effect.Execution`。下列原始方案保留作为后续研究记录，不代表都要实现。
+
 ## 背景
 
-当前 `FMassVitalFragment` 保存 `Health`、`MaxHealth`、`MoveSpeed` 等固定核心属性；扩展属性通过 `UMassAttributeSchema` 编译到 `FMassAttributeFragment` 的连续槽位中。效果与伤害结算仍包含部分固定语义。
+当前 `FMassVitalFragment` 保存 `Health`、`MaxHealth`、`MoveSpeed` 等固定核心属性；扩展属性通过 `UMassAttributeSet` 编译到 `FMassAttributeFragment` 的连续槽位中。
 
 需要评估是否提供类似 GAS `AttributeSet` 与 `ExecutionCalculation` 的可扩展模型，以支持护盾、能量、怒气、元素屏障等玩法，而不为每种新属性持续修改核心 Fragment、枚举和结算代码。
 
-此文档只记录待决策事项，**不代表已经选择任何实现方案**。
+本节以下为原始待决策事项；已选方案以开头的“当前落地方案”为准。
 
 ## 目标与约束
 
@@ -72,9 +96,9 @@
 
 ## 待决策：战斗队列的 Project Settings 容量
 
-`UMassCombatSubsystem::Initialize` 当前为 `PendingDamageRequests` 和 `PendingDeathCandidates` 使用固定的 `Reserve` 容量。该值属于项目级性能预算，应评估是否通过 `UMassCombatSettings : UDeveloperSettings` 暴露到 Project Settings。
+独立 `PendingDamageRequests` 已删除。剩余 Effect 请求队列与 `PendingDeathCandidates` 的预留容量仍属于项目级性能预算，可单独评估是否暴露到 Project Settings。
 
-- [ ] 提供 `InitialPendingDamageRequestCapacity` 与 `InitialPendingDeathCandidateCapacity`，仅用于 World 初始化时的 `TArray::Reserve`。
+- [ ] 评估 Effect 请求队列预留容量与 `InitialPendingDeathCandidateCapacity`，仅用于 World 初始化时的 `TArray::Reserve`。
 - [ ] 在设置项说明中明确：Initial Capacity 不是队列最大容量；超过预留值时数组仍可扩容。
 - [ ] 若未来需要限流或溢出保护，单独设计 `MaxPending...`、预算和拒绝/延迟策略，不与 Reserve 复用同一配置。
 - [ ] 使用项目配置（建议 `DefaultGame.ini`）而非每个 Subsystem 实例的 `UPROPERTY`；值应在重新创建 World/重新开始 PIE 后生效。

@@ -25,14 +25,6 @@ struct MASSBILITY_API FMassOutputId
 	friend bool operator==(const FMassOutputId& A, const FMassOutputId& B) { return A.Value == B.Value; }
 };
 
-/** Legacy author-facing name retained so existing ability assets keep their serialized field type. */
-UENUM(BlueprintType)
-enum class EMassAbilityOutputType : uint8
-{
-	Effect,
-	Damage,
-};
-
 /** Author-time output payload. Runtime producers use the compiled FMassOutputId. */
 USTRUCT(BlueprintType)
 struct MASSBILITY_API FMassAbilityOutputDefinition
@@ -40,19 +32,13 @@ struct MASSBILITY_API FMassAbilityOutputDefinition
 	GENERATED_BODY()
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Output")
-	EMassAbilityOutputType Type = EMassAbilityOutputType::Effect;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Output")
 	TObjectPtr<UMassEffectDefinition> Effect;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Output", meta = (ClampMin = "0.0"))
-	float Damage = 0.0f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Output")
 	float MagnitudeScale = 1.0f;
 
 	/** Effect 输出施加时携带的固定 SetByCaller 参数。动态参数由后续的 Output Spec 提供。 */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Output", meta = (EditCondition = "Type == EMassAbilityOutputType::Effect", EditConditionHides))
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Output")
 	TArray<FMassEffectSetByCallerValue> SetByCallerValues;
 
 	/** Stable cross-runtime identity. Effect outputs may default to the EffectTag during compilation. */
@@ -73,12 +59,10 @@ enum class EMassOutputRelationPolicy : uint8
 /** Registration-only data. UObject references must be compiled before this reaches the registry. */
 struct MASSBILITY_API FMassOutputRegistration
 {
-	EMassAbilityOutputType Type = EMassAbilityOutputType::Effect;
 	FMassEffectId EffectId;
 	FGameplayTag SemanticTag;
 	FMassTagMask RequiredTargetTags;
 	FMassTagMask BlockedTargetTags;
-	float Damage = 0.0f;
 	float MagnitudeScale = 1.0f;
 	uint8 SetByCallerCount = 0;
 	TStaticArray<FMassEffectSetByCallerValue, Massbility::MaxEffectSetByCallerValues> SetByCallerValues;
@@ -97,6 +81,8 @@ struct MASSBILITY_API FMassCompiledOutput : FMassOutputRegistration
 /** Common request accepted from abilities and independent Mass hit producers. */
 struct MASSBILITY_API FMassOutputRequest
 {
+    uint8 SetByCallerCount = 0;
+    TStaticArray<FMassEffectSetByCallerValue, Massbility::MaxEffectSetByCallerValues> SetByCallerValues;
 	FMassEntityHandle Source;
 	FMassEntityHandle Target;
 	FMassOutputId OutputId;
@@ -113,7 +99,7 @@ struct MASSBILITY_API FMassExternalOutputRequest
 	FMassExternalTargetHandle Target;
 	FMassOutputId OutputId;
 	float MagnitudeScale = 1.0f;
-	/** 输出编译时携带的固定参数；GAS Bridge 按映射选择并写入目标 GameplayEffectSpec。 */
+	/** Compiled defaults merged with per-request overrides; identical tags cross the bridge. */
 	uint8 SetByCallerCount = 0;
 	TStaticArray<FMassEffectSetByCallerValue, Massbility::MaxEffectSetByCallerValues> SetByCallerValues;
 	FVector Origin = FVector::ZeroVector;
