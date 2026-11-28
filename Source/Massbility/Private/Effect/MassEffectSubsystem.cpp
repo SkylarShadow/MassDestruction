@@ -74,6 +74,9 @@ void UMassEffectSubsystem::Deinitialize()
 	CompiledTemplates.Reset();
 	EffectTagIds.Reset();
 	EffectIds.Reset();
+    ExecutionIds.Reset();
+    RegisteredExecutionClasses.Reset();
+    ExternalAttributeReader = {};
 	EffectDefinitions.Reset();
 	MassSubsystem = nullptr;
 	CombatSubsystem = nullptr;
@@ -130,6 +133,22 @@ FMassEffectId UMassEffectSubsystem::RegisterEffect(const UMassEffectDefinition& 
 	return {static_cast<uint16>(CompiledTemplates.Num() - 1)};
 }
 
+FMassEffectId UMassEffectSubsystem::RegisterExecution(TSubclassOf<UMassEffectExecution> Execution)
+{
+    if (!Execution || Execution->HasAnyClassFlags(CLASS_Abstract)) return {};
+    if (const auto* Id = ExecutionIds.Find(Execution.Get())) return {*Id};
+    if (CompiledTemplates.Num() >= Massbility::InvalidId) return {};
+    FMassCompiledEffectTemplate Template;
+    Template.EffectId.Value = static_cast<uint16>(CompiledTemplates.Num());
+    FMassEffectExecutionDefinition Entry;
+    Entry.Execution = Execution;
+    Template.Executions.Add(Entry);
+    ExecutionIds.Add(Execution.Get(), Template.EffectId.Value);
+    RegisteredExecutionClasses.Add(Execution);
+    CompiledTemplates.Add(Template);
+    return Template.EffectId;
+}
+
 bool UMassEffectSubsystem::PrewarmEffectForLayout(const UMassEffectDefinition& Definition, const uint16 LayoutId)
 {
 	const FMassEffectId EffectId = RegisterEffect(Definition);
@@ -151,8 +170,7 @@ bool UMassEffectSubsystem::QueueEffectSpec(const FMassEffectSpec& Spec)
 		|| !FMath::IsFinite(Spec.DurationOverrideSeconds) || !FMath::IsFinite(Spec.PeriodOverrideSeconds)
 		|| Spec.DurationOverrideSeconds < -1.0f || Spec.PeriodOverrideSeconds < -1.0f
 		|| Spec.ExecutionContext.Origin.ContainsNaN() || Spec.ExecutionContext.Direction.ContainsNaN()
-		|| Spec.SetByCallerCount > Massbility::MaxEffectSetByCallerValues
-        || Spec.ExecutionContext.SourceAttributeCount > Massbility::MaxExecutionAttributes)
+		|| Spec.SetByCallerCount > Massbility::MaxEffectSetByCallerValues)
 	{
 		return false;
 	}
@@ -163,9 +181,19 @@ bool UMassEffectSubsystem::QueueEffectSpec(const FMassEffectSpec& Spec)
 			return false;
 		}
 	}
-    for (uint8 Index = 0; Index < Spec.ExecutionContext.SourceAttributeCount; ++Index)
-        if (!Spec.ExecutionContext.SourceAttributeTags[Index].IsValid()
-            || !FMath::IsFinite(Spec.ExecutionContext.SourceAttributeValues[Index])) return false;
+    TSet<FGameplayTag> Seen;
+    for (uint8 I = 0; I < Spec.SetByCallerCount; ++I)
+    {
+        if (Seen.Contains(Spec.SetByCallerValues[I].DataTag)) return false;
+        Seen.Add(Spec.SetByCallerValues[I].DataTag);
+    }
+    for (const auto& Entry : CompiledTemplates[Spec.EffectId.Value].Executions)
+    {
+        FString Error;
+        if (!Entry.Execution.GetDefaultObject()->ValidateParameters(
+            MakeArrayView(Spec.SetByCallerValues.GetData(), Spec.SetByCallerCount), Error))
+        { UE_LOG(LogMassbility, Warning, TEXT("Execution rejected: %s"), *Error); return false; }
+    }
 	PendingRequests.Add(Spec);
 	return true;
 }
@@ -273,9 +301,6 @@ bool UMassEffectSubsystem::CompileTemplate(const UMassEffectDefinition& Definiti
     for (const auto& Modifier : OutTemplate.Modifiers)
         if (Modifier.MagnitudeSource == EMassEffectMagnitudeSource::SetByCaller
             && !AddParameter(Modifier.SetByCallerTag, Modifier.Magnitude)) return false;
-    for (const auto& Entry : OutTemplate.Executions)
-        for (const auto& Parameter : Entry.Execution->Parameters)
-            if (!AddParameter(Parameter.DataTag, Parameter.DefaultValue)) return false;
 
 	return true;
 }
@@ -352,14 +377,9 @@ const FMassCompiledEffect* UMassEffectSubsystem::GetOrCreateVariant(const FMassE
 
     for (const auto& Entry : Template.Executions)
     {
-        FString Error;
         auto& Binding = Variant.Executions[Variant.ExecutionCount++];
-        if (!Entry.Execution->Compile(*MassSubsystem, LayoutId,
-            MakeArrayView(Template.SetByCallerTags.GetData(), Template.SetByCallerTagCount), Binding, Error))
-        {
-            UE_LOG(LogMassbility, Error, TEXT("Execution compilation failed: %s"), *Error);
-            return nullptr;
-        }
+        Binding.Strategy = Entry.Execution.GetDefaultObject();
+        Binding.LayoutId = LayoutId;
         Binding.Timing = Entry.Timing;
     }
 	VariantIds.Add(Key, Variant.VariantId);
@@ -431,13 +451,20 @@ bool UMassEffectSubsystem::ApplyRequest(FMassEntityManager& EntityManager, FMass
 	}
 	TStaticArray<float, Massbility::MaxEffectSetByCallerValues> SetByCallerValues = {};
 	BuildSetByCallerValues(*Template, Spec, SetByCallerValues);
-	const uint8 SetByCallerValueMask = MakeSetByCallerMask(Template->SetByCallerTagCount);
+	auto ExecutionContext = Spec.ExecutionContext;
+    ExecutionContext.ParameterCount = Spec.SetByCallerCount;
+    for (uint8 I = 0; I < Spec.SetByCallerCount; ++I)
+    {
+        ExecutionContext.ParameterTags[I] = Spec.SetByCallerValues[I].DataTag;
+        ExecutionContext.ParameterValues[I] = Spec.SetByCallerValues[I].Value;
+    }
+    const uint8 SetByCallerValueMask = MakeSetByCallerMask(Template->SetByCallerTagCount);
 
 	if (Effect->DurationPolicy == EMassEffectDurationPolicy::Instant)
 	{
 		const float PreviousHealth = Vitals->Health;
 		const bool bApplied = ApplyEvaluation(*Effect, EMassModifierTiming::Instant, Spec.MagnitudeScale, Spec.MagnitudeScale,
-			SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, Spec.ExecutionContext, CurrentTick);
+			SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick);
 		CombatSubsystem->RecordAppliedDamage(Spec.Target, *Combat, Spec.Source, Spec.EffectId,
 			PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick);
 		return bApplied;
@@ -466,7 +493,7 @@ bool UMassEffectSubsystem::ApplyRequest(FMassEntityManager& EntityManager, FMass
 		}
 		const float PreviousHealth = Vitals->Health;
 		if (!ApplyEvaluation(*Effect, EMassModifierTiming::Instant, Spec.MagnitudeScale, Spec.MagnitudeScale,
-			SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, Spec.ExecutionContext, CurrentTick)) { return false; }
+			SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick)) { return false; }
 		CombatSubsystem->RecordAppliedDamage(Spec.Target, *Combat, Spec.Source, Spec.EffectId,
 			PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick);
 		if (Effect->StackPolicy == EMassEffectStackPolicy::AddStack && ExistingSlot->StackCount < Effect->StackLimit)
@@ -496,13 +523,15 @@ bool UMassEffectSubsystem::ApplyRequest(FMassEntityManager& EntityManager, FMass
 
 	const float PreviousHealth = Vitals->Health;
 	if (!ApplyEvaluation(*Effect, EMassModifierTiming::Instant, Spec.MagnitudeScale, Spec.MagnitudeScale,
-		SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, Spec.ExecutionContext, CurrentTick)) { return false; }
+		SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick)) { return false; }
 	CombatSubsystem->RecordAppliedDamage(Spec.Target, *Combat, Spec.Source, Spec.EffectId,
 		PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick);
 	ApplyModifiers(*Effect, EMassModifierTiming::Ongoing, Spec.MagnitudeScale, Spec.MagnitudeScale,
 		SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes);
 	EmptySlot->Source = Spec.Source;
-	EmptySlot->ExecutionContext = Spec.ExecutionContext;
+	EmptySlot->ExecutionContext = ExecutionContext;
+    for (uint8 I = 0; I < EmptySlot->ExecutionContext.ParameterCount; ++I)
+        EmptySlot->ExecutionContext.ParameterValues[I] *= Spec.MagnitudeScale;
 	EmptySlot->EffectId = Spec.EffectId;
 	EmptySlot->VariantId = Effect->VariantId;
 	EmptySlot->StackCount = 1;
@@ -729,17 +758,17 @@ bool UMassEffectSubsystem::ApplyEvaluation(const FMassCompiledEffect& Effect, EM
     {
         const auto& Binding = Effect.Executions[Index];
         if (Binding.Timing != ExecutionTiming) continue;
-        FMassExecutionParameters Input{Binding, *Layout, NewVitals, NewAttributes, Values};
+        FMassExecutionParameters Input{Binding, *Layout, NewVitals, NewAttributes};
+        Input.ExternalAttributeReader = &ExternalAttributeReader;
         Input.Runtime = MassSubsystem;
         Input.Source = Source;
         Input.Target = Target;
         Input.Context = ExecutionContext;
         Input.CurrentTick = CurrentTick;
-        Input.MagnitudeScale = ConstantScale;
         Input.ParameterScale = ParameterScale;
         FMassExecutionResult Result;
         if (!Binding.Strategy || !Binding.Strategy->Execute(Input, Result)
-            || !Result.Commit(Binding, *Layout, NewVitals, NewAttributes)) return false;
+            || !Result.Commit(*MassSubsystem, *Layout, NewVitals, NewAttributes)) return false;
     }
     Vitals = NewVitals;
     Attributes = NewAttributes;

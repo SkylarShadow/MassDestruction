@@ -243,13 +243,13 @@ bool UMassExternalTargetSubsystem::ResolveExternalTarget(const FMassEntityHandle
 }
 
 // 为一个语义 Tag 注册外部输出路由，并增加引用计数。
-bool UMassExternalTargetSubsystem::RegisterExternalOutputRoute(const FGameplayTag SemanticTag)
+bool UMassExternalTargetSubsystem::RegisterExternalOutputRoute(UClass* ExecutionClass)
 {
-	if (!SemanticTag.IsValid())
+	if (!(ExecutionClass != nullptr))
 	{
 		return false;
 	}
-	uint16& RefCount = OutputRouteRefCounts.FindOrAdd(SemanticTag);
+	uint16& RefCount = OutputRouteRefCounts.FindOrAdd(ExecutionClass);
 	if (RefCount == MAX_uint16)
 	{
 		return false;
@@ -259,16 +259,16 @@ bool UMassExternalTargetSubsystem::RegisterExternalOutputRoute(const FGameplayTa
 }
 
 // 取消一个外部输出路由；引用归零后移除路由。
-bool UMassExternalTargetSubsystem::UnregisterExternalOutputRoute(const FGameplayTag SemanticTag)
+bool UMassExternalTargetSubsystem::UnregisterExternalOutputRoute(UClass* ExecutionClass)
 {
-	uint16* RefCount = OutputRouteRefCounts.Find(SemanticTag);
+	uint16* RefCount = OutputRouteRefCounts.Find(ExecutionClass);
 	if (!RefCount)
 	{
 		return false;
 	}
 	if (*RefCount <= 1)
 	{
-		OutputRouteRefCounts.Remove(SemanticTag);
+		OutputRouteRefCounts.Remove(ExecutionClass);
 	}
 	else
 	{
@@ -278,14 +278,14 @@ bool UMassExternalTargetSubsystem::UnregisterExternalOutputRoute(const FGameplay
 }
 
 // 判断当前是否存在可处理指定语义输出的外部路由。
-bool UMassExternalTargetSubsystem::CanRouteExternalOutput(const FGameplayTag SemanticTag) const
+bool UMassExternalTargetSubsystem::CanRouteExternalOutput(UClass* ExecutionClass) const
 {
-	const uint16* RefCount = OutputRouteRefCounts.Find(SemanticTag);
-	return SemanticTag.IsValid() && RefCount && *RefCount > 0;
+	const uint16* RefCount = OutputRouteRefCounts.Find(ExecutionClass);
+	return (ExecutionClass != nullptr) && RefCount && *RefCount > 0;
 }
 
 bool UMassExternalTargetSubsystem::QueueExternalOutput(const FMassExternalOutputRequest& Request,
-	const FGameplayTag SemanticTag)
+	UClass* ExecutionClass)
 {
 	// 只有目标有效且存在语义路由时，跨运行时输出才允许入队。
 	// 入队时完成路由校验，避免无效目标或未映射的语义输出进入跨运行时队列。
@@ -294,7 +294,7 @@ bool UMassExternalTargetSubsystem::QueueExternalOutput(const FMassExternalOutput
 		++Stats.OutputRequestsRejectedInvalidTarget;
 		return false;
 	}
-	if (!CanRouteExternalOutput(SemanticTag))
+	if (!CanRouteExternalOutput(ExecutionClass))
 	{
 		++Stats.OutputRequestsRejectedNoRoute;
 		return false;

@@ -62,12 +62,10 @@ public:
 	bool ApplyGameplayEffectSpecToMassTarget(const FGameplayEffectSpec& Spec,
 		FMassEntityHandle Target, const FHitResult* OptionalHitResult = nullptr);
 
-    const UMassGASExecution* FindExecution(FGameplayTag Tag) const;
+    const UMassGASExecution* FindExecution(int32 Index) const;
     FGameplayAttribute FindGASAttribute(FGameplayTag Tag) const;
     bool ReadGASAttribute(UAbilitySystemComponent* ASC, FGameplayTag Tag, float& Value) const;
     bool ReadMassAttribute(FMassEntityHandle Entity, FGameplayTag Tag, float& Value) const;
-    bool CaptureSource(const UMassEffectExecution& Execution, UAbilitySystemComponent* ASC,
-        FMassEntityHandle Entity, FMassEffectExecutionContext& Context) const;
 
 	const FMassGASBridgeStats& GetStats() const { return Stats; }
 
@@ -123,14 +121,11 @@ private:
 	TObjectPtr<AMassGASBridgeActor> BridgeActor;
 
 	TArray<FEndpoint> Endpoints;
-	TMap<FGameplayTag, int32> OutboundMappingIndices;
+	TMap<UClass*, int32> OutboundMappingIndices;
 	TMap<UClass*, int32> InboundMappingIndices;
 	TArray<struct FMassEffectId> InboundEffectIds;
     TMap<FGameplayTag, FGameplayAttribute> AttributeBindings;
-    // Registered effect definitions are immutable; reflection validation happens once per effect.
-    TMap<uint16, bool> OutboundContractCache;
-    UPROPERTY(Transient) TArray<TObjectPtr<UMassEffectDefinition>> BridgeEffects;
-	TArray<FGameplayTag> RegisteredRouteTags;
+	TArray<UClass*> RegisteredRoutes;
 	TArray<struct FMassExternalOutputRequest> OutboundScratch;
 	FMassGASBridgeStats Stats;
 };

@@ -49,6 +49,7 @@ void UMassRuntimeSubsystem::Deinitialize()
 	InitialValuesByUnit.Reset();
 	UnitDefinitionIds.Reset();
 	CompiledLayouts.Reset();
+    ExecutionAttributeCache.Reset();
 	LayoutIds.Reset();
 	RuntimeTagCatalog = {};
 	bSettingsValid = false;
@@ -157,6 +158,16 @@ bool UMassRuntimeSubsystem::ResolveAttributeHandle(const uint16 LayoutId, const 
 }
 
 // 读取实体固定属性数组中的一个属性值。
+bool UMassRuntimeSubsystem::ResolveExecutionAttribute(uint16 LayoutId, FGameplayTag Tag, FMassAttributeHandle& OutHandle) const
+{
+    if (!IsInGameThread()) return ResolveAttributeHandle(LayoutId, Tag, OutHandle);
+    if (const auto* LayoutCache = ExecutionAttributeCache.Find(LayoutId))
+        if (const auto* Handle = LayoutCache->Find(Tag)) { OutHandle = *Handle; return true; }
+    if (!ResolveAttributeHandle(LayoutId, Tag, OutHandle)) return false;
+    ExecutionAttributeCache.FindOrAdd(LayoutId).Add(Tag, OutHandle);
+    return true;
+}
+
 bool UMassRuntimeSubsystem::GetAttribute(const FMassEntityHandle Entity, const FMassAttributeHandle Handle, float& OutValue) const
 {
 	return EntitySubsystem && FMassAttributeAccess::Get(*this, EntitySubsystem->GetEntityManager(), Entity, Handle, OutValue);

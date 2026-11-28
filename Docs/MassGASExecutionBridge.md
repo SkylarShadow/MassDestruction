@@ -1,53 +1,56 @@
-# Execution bridge
+# GAS / Mass Execution 桥接
 
-Configure one MassGASBridgeDefinition in Massbility GAS settings. Register each execution
-tag with a GAS class derived from UMassGASExecution and a configured Mass execution instance.
-Both implementations declare the same identity, ordered attribute inputs, parameter tags
-and defaults. Bind shared attribute tags to GAS attributes; Mass uses its entity layout.
+桥接资产只保留两张表：
 
-## Basic damage example
+- Executions：GAS Execution Class ↔ Mass Execution Class，一对一、精确类匹配。
+- Attributes：Mass Attribute Tag ↔ GAS Attribute，一对一属性语义绑定。
 
-- Execution: Massbility.Execution.Damage
-- Parameter: Massbility.Data.Damage
-- Mass: UMassDamageExecution
-- GAS: UMassGASDamageExecution
-- Incoming GE: UMassGASDamageGameplayEffect
-- Bind the configured Mass HealthAttributeTag to the project's GAS Health attribute.
+不再有 ExecutionTag、可编辑 AttributeBindings、Parameters、DefaultValue 或内嵌
+Mass Execution 实例。执行器使用只读 CDO，不允许保存每次施加状态。
 
-The example subtracts already-resolved nonnegative damage. Armor/critical hits are not
-part of this example. Both classes call EvaluateMassBasicDamage.
+## 使用
 
-## Contract
+1. 创建 MassGASBridgeDefinition，在 Massbility GAS 设置中指定。
+2. 注册 UMassGASDamageExecution ↔ UMassDamageExecution。
+3. 将项目 Mass HealthAttributeTag 对应到实际 GAS Health 属性。
+4. GAS GE 使用注册的 GAS Execution；MassEffect 选择注册的 Mass Execution 类。
+5. 技能/输出传入同名 SetByCaller，例如 Massbility.Data.Damage = 30。
 
-- Only authoritative, instantaneous, single-execution effects cross the bridge.
-- No translation of modifiers, lifecycle, stacking, cues, conditional effects or unsupported GE components.
-- Same-tag SetByCaller parameters only; name-based and undeclared parameters are rejected.
-- Missing parameters use declared defaults. Request parameters override output defaults.
-- Bridge scale must equal one; supply explicit parameters instead of hidden multipliers.
-- Mass execution configuration must match the registration. Skill numbers belong in parameters.
-- Source attributes are read-only and captured when the bridge accepts the request, not automatically
-  when an ability starts. Target attributes are read when execution occurs. Local Mass-only executions
-  read source attributes at execution time unless an explicit source snapshot is supplied.
-- Attribute bindings locate data; they do not synchronize all attributes.
-- Required missing attributes fail evaluation; optional missing attributes remain absent.
-- Register GAS source ASCs as endpoints to retain source attribution.
-- Mass results retain transactional effect evaluation and damage/death bookkeeping.
-- GAS results are evaluated output modifiers applied by the target ASC.
-- Server-local entity handles and source snapshots are not network serialized.
-- Ability identity is independent of execution identity; no ability-to-ability mapping is necessary.
+基本伤害参数必填；缺失会拒绝并记录原因，显式传 0 合法。不自动创建参数默认值。
+基础伤害例子处理已经结算的非负伤害，没有自动护甲或暴击逻辑。
+UMassGASDamageGameplayEffect 是可直接使用的原生即时伤害 GE。
 
-## Breaking migration
+## 执行器代码
 
-MassGASEffectMapping and its config key/redirects were removed. Replace old GE execution classes
-with bridge-compatible implementations. Rename parameters to the shared contract and replace
-scale fields with explicit numeric parameters. Persistent effects remain local.
+Mass 的 Input.ReadSourceAttribute(Tag, Value)、ReadTargetAttribute(Tag, Value)
+读取当前属性；ReadParameter(Tag, Value) 读取显式参数，缺失返回 false。
+Output.AddTargetAttribute(Tag, Delta) 暂存目标修改，全部成功后原子提交。
 
-The project commandlet -run=MassGASBridgeSetup creates /Game/Test/DA_ExecutionBridge if absent,
-using the benchmark GAS Health attribute. This is a test preset: production actors must have
-that attribute set or change the binding. Existing binary assets are not overwritten.
+GAS 执行器也通过同名读取接口访问属性和参数，Evaluate 输出 GAS Modifier。
+必填和可选参数规则由代码定义：ValidateParameters 校验必填项，可选默认值在
+计算代码中明确处理。桥接层不会反射推导两种类的计算等价性，应通过测试保证。
 
-## Verification
+## 时机与边界
 
-Massbility.GAS.ExecutionBridge covers bidirectional damage, parity, attribution, contract mismatch,
-unsupported input rejection and source attribute capture. Massbility.Effect.Execution covers
-Mass transaction rollback and periodic behavior.
+- 属性在接收侧执行时读取，桥接不自动捕获来源快照。GAS 来源需要注册 Endpoint。
+- 延迟命中需要固定释放时数值时，由 Ability 保存到该次攻击的 SetByCaller。
+- 来源被销毁后读取来源属性失败；需要继续结算的投射物应携带独立参数。
+- 属性绑定不执行持续同步。Mass 属性解析按 LayoutId 和 Tag 缓存，防止跨布局复用。
+- 路由按 Execution 类查表，内部索引仅当前 World 有效，不用于存档或跨机器身份。
+- AbilityTag / EffectTag 可保留归因用途，不参与 Execution 配对。
+- 仅支持权威端、即时、单 Execution 跨系统执行；Modifier 混合、持续效果、周期、
+  叠层、额外 GE 组件与条件执行不自动转换。普通 Mass 本地周期效果仍保留。
+- 桥接 MagnitudeScale 必须为 1；动态倍率用显式参数表达。
+- SourceMassEntity 和 ExecutionIndex 不进行网络序列化。
+
+## 迁移与验证
+
+这是破坏性配置变更，旧内嵌 Execution 资产需重新选择类。
+项目命令 -run=MassGASBridgeSetup 生成 /Game/Test/DA_ClassExecutionBridge（不存在时），
+使用测试用 ASCBenchmarkAttributeSet.Health。生产角色应改成自己的属性绑定。
+旧测试资产保留但不再由项目设置加载。
+
+Massbility.GAS.ExecutionBridge 验证类配对、双向伤害、必填参数/零值、动态覆盖、
+以及入队后修改来源属性仍使用执行时值。
+Massbility.Effect.Execution 验证原子回滚、本地周期效果和必填参数。
+Massbility.Ability.ExecutionRegression 验证原有能力推进逻辑。

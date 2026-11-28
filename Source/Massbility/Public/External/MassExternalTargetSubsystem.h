@@ -41,10 +41,10 @@ public:
 	bool ResolveProxyEntity(FMassExternalTargetHandle Handle, FMassEntityHandle& OutProxyEntity) const;
 	bool ResolveExternalTarget(FMassEntityHandle ProxyEntity, FMassExternalTargetHandle& OutHandle) const;
 
-	bool RegisterExternalOutputRoute(FGameplayTag SemanticTag);
-	bool UnregisterExternalOutputRoute(FGameplayTag SemanticTag);
-	bool CanRouteExternalOutput(FGameplayTag SemanticTag) const;
-	bool QueueExternalOutput(const FMassExternalOutputRequest& Request, FGameplayTag SemanticTag);
+	bool RegisterExternalOutputRoute(UClass* ExecutionClass);
+	bool UnregisterExternalOutputRoute(UClass* ExecutionClass);
+	bool CanRouteExternalOutput(UClass* ExecutionClass) const;
+	bool QueueExternalOutput(const FMassExternalOutputRequest& Request, UClass* ExecutionClass);
 	void ConsumeExternalOutputRequests(TArray<FMassExternalOutputRequest>& OutRequests);
 
 	int32 GetPendingOutputCount() const { return PendingOutputRequests.Num(); }
@@ -69,7 +69,7 @@ private:
 
 	TArray<FTargetRecord> TargetRecords;
 	TArray<uint32> FreeRecordIndices;
-	TMap<FGameplayTag, uint16> OutputRouteRefCounts;
+	TMap<UClass*, uint16> OutputRouteRefCounts;
 	TArray<FMassExternalOutputRequest> PendingOutputRequests;
 	FMassArchetypeHandle ProxyArchetype;
 	FMassExternalTargetStats Stats;

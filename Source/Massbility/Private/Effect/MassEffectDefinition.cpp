@@ -74,7 +74,7 @@ bool UMassEffectDefinition::Validate(FString& OutError) const
     { OutError = TEXT("Persistent effects with executions currently require Reject stacking."); return false; }
     for (const auto& Entry : Executions)
     {
-        if (!Entry.Execution || !Entry.Execution->Validate(OutError))
+        if (!Entry.Execution || Entry.Execution->HasAnyClassFlags(CLASS_Abstract))
         { if (OutError.IsEmpty()) OutError = TEXT("Null execution strategy."); return false; }
         if (Entry.Timing == EMassExecutionTiming::Periodic && (PeriodSeconds <= 0 || DurationPolicy == EMassEffectDurationPolicy::Instant))
         { OutError = TEXT("Periodic execution requires a persistent effect with a period."); return false; }

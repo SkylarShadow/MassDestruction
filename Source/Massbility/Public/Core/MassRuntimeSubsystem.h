@@ -51,6 +51,8 @@ public:
 	bool HasRuntimeTags(FMassEntityHandle Entity, const FMassTagMask& Required, const FMassTagMask& Blocked = {}) const;
 	bool RebuildRuntimeTags(FMassEntityHandle Entity);
 	const FMassCompiledAttributeLayout* FindCompiledLayout(uint16 LayoutId) const;
+    /** Execution hot-path cache; off-thread callers use the read-only resolver. */
+    bool ResolveExecutionAttribute(uint16 LayoutId, FGameplayTag Tag, FMassAttributeHandle& OutHandle) const;
 	const FMassCompiledRuntimeTagCatalog& GetRuntimeTagCatalog() const { return RuntimeTagCatalog; }
 	const FMassSimulationClock& GetSimulationClock() const { return SimulationClock; }
 	uint32 GetTargetRefreshTicks() const { return TargetRefreshTicks; }
@@ -84,6 +86,7 @@ private:
 	/** 单位定义到共享属性布局的映射。 */
 	TMap<const UMassUnitDefinition*, uint16> LayoutIds;
 	TArray<FMassCompiledAttributeLayout> CompiledLayouts;
+    mutable TMap<uint16, TMap<FGameplayTag, FMassAttributeHandle>> ExecutionAttributeCache;
 	TArray<TStaticArray<float, Massbility::MaxExtendedAttributes>> InitialValuesByUnit;
 	TMap<const UMassUnitDefinition*, uint16> UnitDefinitionIds;
 	UPROPERTY(Transient)

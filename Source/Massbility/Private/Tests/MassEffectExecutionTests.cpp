@@ -11,26 +11,29 @@
 #include "MassEntityManager.h"
 #include "MassExecutionContext.h"
 #include "NativeGameplayTags.h"
+#include "Core/MassRuntimeSettings.h"
+#include "Misc/ScopeExit.h"
 
-bool UMassExecutionTestStrategy::Execute(const FMassExecutionParameters& Input, FMassExecutionResult& Output) const
-{
-    float Health = 0, Shield = 0, Damage = 0;
-    if (!Input.ReadAttribute(0, Health) || !Input.ReadParameter(0, Damage)) return false;
-    if (bHalfHealth) return Output.Add(0, -Health * .5f);
-    const bool bHasShield = Input.ReadAttribute(1, Shield);
-    const float Absorbed = bHasShield ? FMath::Min(Shield, Damage) : 0;
-    if (bHasShield && !Output.Add(1, -Absorbed)) return false;
-    return Output.Add(bInvalidOutput ? 99 : 0, -(Damage - Absorbed));
-}
-
-#if WITH_DEV_AUTOMATION_TESTS
-#include "Misc/AutomationTest.h"
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_ExecutionTestEffect, "Massbility.Tests.Execution.Effect");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_ExecutionTestBasic, "Massbility.Tests.Execution.Basic");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_ExecutionTestHealth, "Massbility.Tests.Execution.Health");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_ExecutionTestShield, "Massbility.Tests.Execution.Shield");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_ExecutionTestDamage, "Massbility.Tests.Execution.Damage");
 
+bool UMassExecutionTestStrategy::Execute(const FMassExecutionParameters& Input, FMassExecutionResult& Output) const
+{
+    float Health = 0, Shield = 0, Damage = 0;
+    if (!Input.ReadTargetAttribute(TAG_ExecutionTestHealth, Health)) return false;
+    if (bHalfHealth) return Output.AddTargetAttribute(TAG_ExecutionTestHealth, -Health * .5f);
+    if (!Input.ReadParameter(TAG_ExecutionTestDamage, Damage)) return false;
+    const bool bHasShield = Input.ReadTargetAttribute(TAG_ExecutionTestShield, Shield);
+    const float Absorbed = bHasShield ? FMath::Min(Shield, Damage) : 0;
+    if (bHasShield && !Output.AddTargetAttribute(TAG_ExecutionTestShield, -Absorbed)) return false;
+    return Output.AddTargetAttribute(bInvalidOutput ? TAG_ExecutionTestDamage : TAG_ExecutionTestHealth, -(Damage - Absorbed));
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMassEffectExecutionTest, "Massbility.Effect.Execution",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -43,6 +46,10 @@ bool FMassEffectExecutionTest::RunTest(const FString&)
     Effects->MassSubsystem = Runtime;
     Effects->CombatSubsystem = Combat;
     Runtime->VitalAttributeTags[0] = TAG_ExecutionTestHealth;
+    auto* Settings = GetMutableDefault<UMassRuntimeSettings>();
+    const auto OldHealth = Settings->HealthAttributeTag;
+    Settings->HealthAttributeTag = TAG_ExecutionTestHealth;
+    ON_SCOPE_EXIT { Settings->HealthAttributeTag = OldHealth; };
     FString Error;
     TestTrue(TEXT("Empty runtime tag catalog"), Runtime->RuntimeTagCatalog.Compile({}, Error));
     FMassCompiledAttributeLayout Layout;
@@ -56,18 +63,15 @@ bool FMassEffectExecutionTest::RunTest(const FString&)
     Runtime->CompiledLayouts.Add(NoShield);
     auto* Definition = NewObject<UMassEffectDefinition>();
     Definition->EffectTag = TAG_ExecutionTestEffect;
-    auto* Strategy = NewObject<UMassExecutionTestStrategy>(Definition);
-    Strategy->AttributeBindings.Add({TAG_ExecutionTestHealth, false});
-    Strategy->AttributeBindings.Add({TAG_ExecutionTestShield, true});
-    Strategy->Parameters.Add({TAG_ExecutionTestDamage, 100});
+    auto* Strategy = GetMutableDefault<UMassExecutionTestStrategy>();
+    ON_SCOPE_EXIT { Strategy->bHalfHealth = false; Strategy->bInvalidOutput = false; };
     FMassEffectExecutionDefinition Entry;
-    Entry.Execution = Strategy;
+    Entry.Execution = UMassExecutionTestStrategy::StaticClass();
     Definition->Executions.Add(Entry);
     const auto Id = Effects->RegisterEffect(*Definition);
     TestTrue(TEXT("Execution-only Effect registers"), Id.IsValid());
     if (!Id.IsValid()) return false;
-    TestEqual(TEXT("Execution parameter compiled without modifier"), Effects->CompiledTemplates[Id.Value].SetByCallerTagCount, uint8(1));
-    TestEqual(TEXT("Parameter default retained"), Effects->CompiledTemplates[Id.Value].ParameterDefaults[0], 100.f);
+    TestEqual(TEXT("No implicit execution parameter defaults"), Effects->CompiledTemplates[Id.Value].SetByCallerTagCount, uint8(0));
     const auto* Compiled = Effects->GetOrCreateVariant(Id, 0);
     if (!TestNotNull(TEXT("Shield variant"), Compiled)) return false;
     // Copy: creating another variant may reallocate the registry.
@@ -81,8 +85,12 @@ bool FMassEffectExecutionTest::RunTest(const FString&)
     Attributes.Values[0] = 60;
     TStaticArray<float, Massbility::MaxEffectSetByCallerValues> Values = {};
     Values[0] = 100;
+    FMassEffectExecutionContext ExplicitParams;
+    ExplicitParams.ParameterCount = 1;
+    ExplicitParams.ParameterTags[0] = TAG_ExecutionTestDamage;
+    ExplicitParams.ParameterValues[0] = 100;
     const auto Apply = [&]() { return Effects->ApplyEvaluation(Effect, EMassModifierTiming::Instant,
-        1, 1, 1, Values, Unit, Vitals, Attributes, {}, {}, {}, 1); };
+        1, 1, 1, Values, Unit, Vitals, Attributes, {}, {}, ExplicitParams, 1); };
     TestTrue(TEXT("Shield damage applies"), Apply());
     TestEqual(TEXT("Shield consumed"), Attributes.Values[0], 0.f);
     TestEqual(TEXT("Only remainder hits health"), Vitals.Health, 60.f);
@@ -100,9 +108,9 @@ bool FMassEffectExecutionTest::RunTest(const FString&)
     TestFalse(TEXT("Variant cannot cross layouts"), Apply());
 
     FMassExecutionResult Overflow;
-    for (int32 Index = 0; Index <= Massbility::MaxExecutionOutputs; ++Index) Overflow.Add(0, -1);
+    for (int32 Index = 0; Index <= Massbility::MaxExecutionOutputs; ++Index) Overflow.AddTargetAttribute(TAG_ExecutionTestHealth, -1);
     Vitals.Health = 100;
-    TestFalse(TEXT("Output overflow poisons whole result"), Overflow.Commit(Effect.Executions[0], NoShield, Vitals, Attributes));
+    TestFalse(TEXT("Output overflow poisons whole result"), Overflow.Commit(*Runtime, NoShield, Vitals, Attributes));
     TestEqual(TEXT("Overflow leaves health intact"), Vitals.Health, 100.f);
 
     // Nonlinear periodic calculation: 100 -> 50 -> 25 -> 12.5, never a combined -150 delta.
@@ -138,9 +146,7 @@ bool FMassEffectExecutionTest::RunTest(const FString&)
     // Public queue -> compiled default execution -> entity attributes and combat attribution.
     auto* BasicDefinition = NewObject<UMassEffectDefinition>();
     BasicDefinition->EffectTag = TAG_ExecutionTestBasic;
-    auto* BasicStrategy = NewObject<UMassDamageExecution>(BasicDefinition);
-    BasicStrategy->Parameters[0].DefaultValue = 5;
-    Entry.Execution = BasicStrategy;
+    Entry.Execution = UMassDamageExecution::StaticClass();
     BasicDefinition->Executions.Add(Entry);
     const auto BasicId = Effects->RegisterEffect(*BasicDefinition);
     TestTrue(TEXT("Basic damage effect registers"), BasicId.IsValid());
@@ -154,7 +160,7 @@ bool FMassEffectExecutionTest::RunTest(const FString&)
     EntityVitals.Health = EntityVitals.MaxHealth = 100;
     FMassEffectSpec Spec;
     Spec.Target = Entity; Spec.Source = Entity; Spec.EffectId = BasicId; Spec.MagnitudeScale = 2;
-    Spec.SetSetByCallerMagnitude(BasicStrategy->Parameters[0].DataTag, 10);
+    Spec.SetSetByCallerMagnitude(UMassDamageExecution::DamageParameterTag(), 10);
     TestTrue(TEXT("Public Effect queue accepts damage"), Effects->QueueEffectSpec(Spec));
     TestEqual(TEXT("Queue has no immediate mutation"), EntityVitals.Health, 100.f);
     Effects->FlushPendingRequests(*Manager, Context, 5);
@@ -162,12 +168,16 @@ bool FMassEffectExecutionTest::RunTest(const FString&)
     TestEqual(TEXT("Queue drained"), Effects->GetPendingRequestCount(), 0);
     TestTrue(TEXT("Damage attributed to effect"), Manager->GetFragmentDataChecked<FMassCombatFragment>(Entity).LastDamageEffect == BasicId);
     Spec.SetByCallerCount = 0;
-    TestTrue(TEXT("Defaults accepted"), Effects->QueueEffectSpec(Spec));
+    TestFalse(TEXT("Missing required damage rejected"), Effects->QueueEffectSpec(Spec));
     Effects->FlushPendingRequests(*Manager, Context, 6);
-    TestEqual(TEXT("Execution-only default applied"), EntityVitals.Health, 70.f);
+    TestEqual(TEXT("Missing damage leaves health unchanged"), EntityVitals.Health, 80.f);
+    Spec.SetSetByCallerMagnitude(UMassDamageExecution::DamageParameterTag(), 0);
+    TestTrue(TEXT("Explicit zero accepted"), Effects->QueueEffectSpec(Spec));
+    Effects->FlushPendingRequests(*Manager, Context, 7);
+    TestEqual(TEXT("Zero damage leaves health unchanged"), EntityVitals.Health, 80.f);
     FMassAttributeHandle Health{EMassAttributeStorage::Vital, static_cast<uint8>(EMassVitalAttribute::Health)};
     TestTrue(TEXT("Direct attribute writes remain available"), FMassAttributeAccess::Add(*Runtime, *Manager, Entity, Health, 5));
-    TestEqual(TEXT("Direct write does not run execution"), EntityVitals.Health, 75.f);
+    TestEqual(TEXT("Direct write does not run execution"), EntityVitals.Health, 85.f);
     Manager->DestroyEntity(Entity);
     return true;
 }

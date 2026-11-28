@@ -91,35 +91,24 @@ FMassOutputId UMassOutputSubsystem::RegisterOutput(const FMassOutputRegistration
 	{
 		return {};
 	}
-	// Freeze all defaults at registration so Mass and external GAS targets receive the same values.
-	Compiled.SetByCallerCount = Effect->SetByCallerTagCount;
-	for (uint8 Index = 0; Index < Compiled.SetByCallerCount; ++Index)
-	{
-		Compiled.SetByCallerValues[Index].DataTag = Effect->SetByCallerTags[Index];
-		Compiled.SetByCallerValues[Index].Value = Effect->ParameterDefaults[Index];
-	}
-	uint8 SeenParameters = 0;
-	for (uint8 Index = 0; Index < Registration.SetByCallerCount; ++Index)
-	{
-		const auto& Value = Registration.SetByCallerValues[Index];
-		bool bFound = false;
-		for (uint8 ParameterIndex = 0; ParameterIndex < Compiled.SetByCallerCount; ++ParameterIndex)
-		{
-			if (Compiled.SetByCallerValues[ParameterIndex].DataTag == Value.DataTag)
-			{
-				if ((SeenParameters & (1u << ParameterIndex)) != 0) return {};
-				SeenParameters |= 1u << ParameterIndex;
-				Compiled.SetByCallerValues[ParameterIndex].Value = Value.Value;
-				bFound = true;
-				break;
-			}
-		}
-		if (!bFound) return {};
-	}
-	// Execution identity is independent of the source Effect asset.
-    if (Effect->DurationPolicy == EMassEffectDurationPolicy::Instant && Effect->Modifiers.IsEmpty()
-        && Effect->Executions.Num() == 1 && Effect->Executions[0].Execution->ExecutionTag.IsValid())
-        Compiled.SemanticTag = Effect->Executions[0].Execution->ExecutionTag;
+	// Only explicitly authored values become execution parameters. Modifier defaults stay local.
+	Compiled.SetByCallerCount = 0;
+    TSet<FGameplayTag> SeenParameters;
+    for (uint8 I = 0; I < Registration.SetByCallerCount; ++I)
+    {
+        const auto& Value = Registration.SetByCallerValues[I];
+        if (SeenParameters.Contains(Value.DataTag)) return {};
+        SeenParameters.Add(Value.DataTag);
+        int32 Slot = INDEX_NONE;
+        for (uint8 J = 0; J < Compiled.SetByCallerCount; ++J)
+            if (Compiled.SetByCallerValues[J].DataTag == Value.DataTag) { Slot = J; break; }
+        if (Slot == INDEX_NONE)
+        {
+            if (Compiled.SetByCallerCount >= Massbility::MaxEffectSetByCallerValues) return {};
+            Slot = Compiled.SetByCallerCount++;
+        }
+        Compiled.SetByCallerValues[Slot] = Value;
+    }
     Compiled.OutputId.Value = static_cast<uint16>(CompiledOutputs.Num());
 	CompiledOutputs.Add(Compiled);
 	++Stats.DefinitionsRegistered;
@@ -135,9 +124,12 @@ const FMassCompiledOutput* UMassOutputSubsystem::FindOutput(const FMassOutputId 
 
 bool UMassOutputSubsystem::CanRouteExternalOutput(const FMassOutputId OutputId) const
 {
-	const FMassCompiledOutput* Output = FindOutput(OutputId);
-	return Output && ExternalTargetSubsystem
-		&& ExternalTargetSubsystem->CanRouteExternalOutput(Output->SemanticTag);
+    const auto* Output = FindOutput(OutputId);
+    const auto* Effect = Output && EffectSubsystem ? EffectSubsystem->FindEffectTemplate(Output->EffectId) : nullptr;
+    return Effect && Effect->DurationPolicy == EMassEffectDurationPolicy::Instant && Effect->PeriodTicks == 0
+        && Effect->Modifiers.IsEmpty() && Effect->Executions.Num() == 1
+        && Effect->Executions[0].Timing == EMassExecutionTiming::OnApplication
+        && ExternalTargetSubsystem && ExternalTargetSubsystem->CanRouteExternalOutput(Effect->Executions[0].Execution.Get());
 }
 
 // 校验并提交单个输出请求。
@@ -176,10 +168,7 @@ bool UMassOutputSubsystem::QueueOutputs(const TConstArrayView<FMassOutputRequest
         for (uint8 I = 0; I < Request.SetByCallerCount; ++I)
         {
             const auto& Value = Request.SetByCallerValues[I];
-            bool bKnown = false;
-            for (uint8 J = 0; J < Output->SetByCallerCount; ++J)
-                bKnown |= Output->SetByCallerValues[J].DataTag == Value.DataTag;
-            if (!bKnown || !FMath::IsFinite(Value.Value) || Seen.Contains(Value.DataTag)) return false;
+            if (!Value.DataTag.IsValid() || !FMath::IsFinite(Value.Value) || Seen.Contains(Value.DataTag)) return false;
             Seen.Add(Value.DataTag);
         }
 		if (!Request.Target.IsSet())
@@ -289,10 +278,19 @@ EMassOutputFailure UMassOutputSubsystem::Dispatch(FMassEntityManager& EntityMana
 	}
 
     auto Values = Output->SetByCallerValues;
+    uint8 ValueCount = Output->SetByCallerCount;
     for (uint8 I = 0; I < Request.SetByCallerCount; ++I)
-        for (uint8 J = 0; J < Output->SetByCallerCount; ++J)
-            if (Values[J].DataTag == Request.SetByCallerValues[I].DataTag)
-                Values[J].Value = Request.SetByCallerValues[I].Value;
+    {
+        int32 Slot = INDEX_NONE;
+        for (uint8 J = 0; J < ValueCount; ++J)
+            if (Values[J].DataTag == Request.SetByCallerValues[I].DataTag) { Slot = J; break; }
+        if (Slot == INDEX_NONE)
+        {
+            if (ValueCount >= Massbility::MaxEffectSetByCallerValues) return EMassOutputFailure::Capacity;
+            Slot = ValueCount++;
+        }
+        Values[Slot] = Request.SetByCallerValues[I];
+    }
 
 	if (const FMassExternalTargetFragment* External =
 		EntityManager.GetFragmentDataPtr<FMassExternalTargetFragment>(Request.Target))
@@ -301,7 +299,7 @@ EMassOutputFailure UMassOutputSubsystem::Dispatch(FMassEntityManager& EntityMana
 		{
 			return EMassOutputFailure::InvalidTarget;
 		}
-		if (!ExternalTargetSubsystem->CanRouteExternalOutput(Output->SemanticTag))
+		if (!CanRouteExternalOutput(Request.OutputId))
 		{
 			return EMassOutputFailure::NoExternalRoute;
 		}
@@ -310,12 +308,12 @@ EMassOutputFailure UMassOutputSubsystem::Dispatch(FMassEntityManager& EntityMana
 		ExternalRequest.Target = External->Handle;
 		ExternalRequest.OutputId = Request.OutputId;
 		ExternalRequest.MagnitudeScale = Request.MagnitudeScale;
-		ExternalRequest.SetByCallerCount = Output->SetByCallerCount;
+		ExternalRequest.SetByCallerCount = ValueCount;
 		ExternalRequest.SetByCallerValues = Values;
 		ExternalRequest.Origin = Request.Origin;
 		ExternalRequest.Direction = Request.Direction.GetSafeNormal();
 		ExternalRequest.SimulationTick = Request.SimulationTick != 0 ? Request.SimulationTick : CurrentTick;
-		if (!ExternalTargetSubsystem->QueueExternalOutput(ExternalRequest, Output->SemanticTag))
+		if (!ExternalTargetSubsystem->QueueExternalOutput(ExternalRequest, EffectSubsystem->FindEffectTemplate(Output->EffectId)->Executions[0].Execution.Get()))
 		{
 			return EMassOutputFailure::DownstreamRejected;
 		}
@@ -333,7 +331,7 @@ EMassOutputFailure UMassOutputSubsystem::Dispatch(FMassEntityManager& EntityMana
 		Spec.EffectId = Output->EffectId;
 		Spec.MagnitudeScale = FinalScale;
 		Spec.ExecutionContext = {Request.Origin, Request.Direction.GetSafeNormal(), Request.SimulationTick != 0 ? Request.SimulationTick : CurrentTick};
-		for (uint8 Index = 0; Index < Output->SetByCallerCount; ++Index)
+		for (uint8 Index = 0; Index < ValueCount; ++Index)
 		{
 			Spec.SetSetByCallerMagnitude(Values[Index].DataTag, Values[Index].Value);
 		}

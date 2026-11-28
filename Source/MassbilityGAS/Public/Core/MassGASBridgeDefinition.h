@@ -4,7 +4,6 @@
 #include "AttributeSet.h"
 #include "Effect/MassEffectExecution.h"
 #include "MassGASBridgeDefinition.generated.h"
-
 class UMassGASExecution;
 
 USTRUCT(BlueprintType)
@@ -19,12 +18,11 @@ USTRUCT(BlueprintType)
 struct MASSBILITYGAS_API FMassGASExecutionBinding
 {
     GENERATED_BODY()
-    UPROPERTY(EditDefaultsOnly) FGameplayTag ExecutionTag;
     UPROPERTY(EditDefaultsOnly) TSubclassOf<UMassGASExecution> GASExecution;
-    UPROPERTY(EditDefaultsOnly, Instanced) TObjectPtr<UMassEffectExecution> MassExecution;
+    UPROPERTY(EditDefaultsOnly) TSubclassOf<UMassEffectExecution> MassExecution;
 };
 
-/** Project-wide execution/attribute dictionary. No source or destination GE assets. */
+/** Only class pairs and attribute pairs. Parameters and calculations are defined by code. */
 UCLASS(BlueprintType)
 class MASSBILITYGAS_API UMassGASBridgeDefinition : public UPrimaryDataAsset
 {

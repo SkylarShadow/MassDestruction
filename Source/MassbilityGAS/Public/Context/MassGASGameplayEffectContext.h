@@ -5,7 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameplayEffectTypes.h"
 #include "Mass/EntityHandle.h"
-#include "Effect/MassEffectExecutionTypes.h"
+
 
 #include "MassGASGameplayEffectContext.generated.h"
 
@@ -17,10 +17,10 @@ struct MASSBILITYGAS_API FMassGASGameplayEffectContext : public FGameplayEffectC
 
 	/** 仅权威端有效的来源身份；有意不参与网络序列化。 */
 	FMassEntityHandle SourceMassEntity;
-	/** Registered execution identity, not a GE asset identity. */
+	/** Output identity for attribution only. */
 	FGameplayTag SemanticTag;
-	/** Authority-only source attributes captured at bridge submission. */
-	FMassEffectExecutionContext SourceSnapshot;
+	/** World-local execution registry index. Never serialized. */
+	int32 ExecutionIndex = INDEX_NONE;
 	/** 输出产生时记录的世界空间起点和方向。 */
 	FVector_NetQuantize10 Origin = FVector::ZeroVector;
 	FVector_NetQuantizeNormal Direction = FVector::ForwardVector;

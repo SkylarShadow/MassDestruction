@@ -36,6 +36,9 @@ public:
 
 	/** 编译并注册效果模板，返回可在请求和 Fragment 中保存的紧凑 EffectId。 */
 	FMassEffectId RegisterEffect(const UMassEffectDefinition& Definition);
+    /** Internal instantaneous template, keyed by strategy class; no author asset or tag. */
+    FMassEffectId RegisterExecution(TSubclassOf<UMassEffectExecution> Execution);
+    FMassExternalAttributeReader ExternalAttributeReader;
 	/** 为指定 Attribute Schema 预先建立效果 Variant，避免首次应用时编译。 */
 	bool PrewarmEffectForLayout(const UMassEffectDefinition& Definition, uint16 LayoutId);
 	/** 以 Definition 形式提交效果；未注册时会先完成注册。 */
@@ -112,6 +115,9 @@ private:
 
 	/** Definition 资产到模板 ID 的注册表。 */
 	TMap<const UMassEffectDefinition*, uint16> EffectIds;
+    TMap<UClass*, uint16> ExecutionIds;
+    UPROPERTY(Transient)
+    TArray<TSubclassOf<UMassEffectExecution>> RegisteredExecutionClasses;
 	/** EffectTag 到模板 ID 的反向索引。 */
 	TMap<FGameplayTag, uint16> EffectTagIds;
 	/** 不依赖具体 Attribute Schema 的效果模板。 */

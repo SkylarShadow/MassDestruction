@@ -32,7 +32,7 @@ bool FMassGASGameplayEffectContext::NetSerialize(FArchive& Ar, UPackageMap* Map,
 	if (Ar.IsLoading())
 	{
 		SourceMassEntity = {};
-        SourceSnapshot = {};
+        ExecutionIndex = INDEX_NONE;
 	}
 	bOutSuccess = bBaseSuccess && bTagSuccess && !Ar.IsError();
 	return bBaseResult && bOutSuccess;

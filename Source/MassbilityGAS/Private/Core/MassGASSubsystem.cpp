@@ -49,15 +49,16 @@ void UMassGASSubsystem::Deinitialize()
 	}
 	BridgeActor = nullptr;
 	OutboundScratch.Reset();
-	RegisteredRouteTags.Reset();
+	RegisteredRoutes.Reset();
 	InboundEffectIds.Reset();
 	InboundMappingIndices.Reset();
 	OutboundMappingIndices.Reset();
 	BridgeDefinition = nullptr;
     AttributeBindings.Reset();
-    BridgeEffects.Reset();
+    
 	ExternalTargetSubsystem = nullptr;
 	OutputSubsystem = nullptr;
+	if (EffectSubsystem) EffectSubsystem->ExternalAttributeReader = {};
 	EffectSubsystem = nullptr;
 	MassSubsystem = nullptr;
 	EntitySubsystem = nullptr;
@@ -176,7 +177,7 @@ bool UMassGASSubsystem::CompileBridge()
 {
     ReleaseRoutes();
     InboundEffectIds.Reset(); InboundMappingIndices.Reset(); OutboundMappingIndices.Reset();
-    AttributeBindings.Reset(); BridgeEffects.Reset(); OutboundContractCache.Reset();
+    AttributeBindings.Reset();  
     const auto* Settings = GetDefault<UMassGASSettings>();
     BridgeDefinition = Settings ? Settings->BridgeDefinition.LoadSynchronous() : nullptr;
     FString Error;
@@ -191,13 +192,7 @@ bool UMassGASSubsystem::CompileBridge()
     for (int32 Index = 0; Index < BridgeDefinition->Executions.Num(); ++Index)
     {
         const auto& Entry = BridgeDefinition->Executions[Index];
-        auto* Effect = NewObject<UMassEffectDefinition>(this);
-        Effect->EffectTag = Entry.ExecutionTag;
-        FMassEffectExecutionDefinition Execution;
-        Execution.Execution = DuplicateObject<UMassEffectExecution>(Entry.MassExecution, Effect);
-        Effect->Executions.Add(Execution);
-        BridgeEffects.Add(Effect);
-        const auto Id = EffectSubsystem->RegisterEffect(*Effect);
+        const auto Id = EffectSubsystem->RegisterExecution(Entry.MassExecution);
         if (!Id.IsValid())
         {
             BridgeDefinition = nullptr;
@@ -205,16 +200,26 @@ bool UMassGASSubsystem::CompileBridge()
         }
         InboundEffectIds.Add(Id);
         InboundMappingIndices.Add(Entry.GASExecution.Get(), Index);
-        OutboundMappingIndices.Add(Entry.ExecutionTag, Index);
+        OutboundMappingIndices.Add(Entry.MassExecution.Get(), Index);
     }
     for (const auto& Entry : BridgeDefinition->Executions)
     {
-        if (!ExternalTargetSubsystem->RegisterExternalOutputRoute(Entry.ExecutionTag))
+        if (!ExternalTargetSubsystem->RegisterExternalOutputRoute(Entry.MassExecution.Get()))
         {
             ReleaseRoutes(); BridgeDefinition = nullptr; return false;
         }
-        RegisteredRouteTags.Add(Entry.ExecutionTag);
+        RegisteredRoutes.Add(Entry.MassExecution.Get());
     }
+    EffectSubsystem->ExternalAttributeReader = [WeakThis = TWeakObjectPtr<UMassGASSubsystem>(this)]
+        (FMassEntityHandle Entity, FGameplayTag Tag, float& Value)
+    {
+        const auto* Bridge = WeakThis.Get();
+        if (!Bridge) return false;
+        for (const auto& Endpoint : Bridge->Endpoints)
+            if (Endpoint.ProxyEntity == Entity)
+                return Bridge->ReadGASAttribute(Endpoint.AbilitySystem.Get(), Tag, Value);
+        return false;
+    };
     return true;
 }
 
@@ -224,11 +229,10 @@ FGameplayAttribute UMassGASSubsystem::FindGASAttribute(FGameplayTag Tag) const
     return Attribute ? *Attribute : FGameplayAttribute{};
 }
 
-const UMassGASExecution* UMassGASSubsystem::FindExecution(FGameplayTag Tag) const
+const UMassGASExecution* UMassGASSubsystem::FindExecution(int32 Index) const
 {
-    const int32* Index = OutboundMappingIndices.Find(Tag);
-    return BridgeDefinition && Index
-        ? BridgeDefinition->Executions[*Index].GASExecution->GetDefaultObject<UMassGASExecution>() : nullptr;
+    return BridgeDefinition && BridgeDefinition->Executions.IsValidIndex(Index)
+        ? BridgeDefinition->Executions[Index].GASExecution.GetDefaultObject() : nullptr;
 }
 
 bool UMassGASSubsystem::ReadGASAttribute(UAbilitySystemComponent* ASC, FGameplayTag Tag, float& Value) const
@@ -242,45 +246,24 @@ bool UMassGASSubsystem::ReadGASAttribute(UAbilitySystemComponent* ASC, FGameplay
 bool UMassGASSubsystem::ReadMassAttribute(FMassEntityHandle Entity, FGameplayTag Tag, float& Value) const
 {
     if (!EntitySubsystem || !MassSubsystem || !EntitySubsystem->GetEntityManager().IsEntityValid(Entity)) return false;
+    for (const auto& Endpoint : Endpoints)
+        if (Endpoint.ProxyEntity == Entity) return ReadGASAttribute(Endpoint.AbilitySystem.Get(), Tag, Value);
     const auto* Unit = EntitySubsystem->GetEntityManager().GetFragmentDataPtr<FMassUnitFragment>(Entity);
     FMassAttributeHandle Handle;
-    return Unit && MassSubsystem->ResolveAttributeHandle(Unit->AttributeLayoutId, Tag, Handle)
+    return Unit && MassSubsystem->ResolveExecutionAttribute(Unit->AttributeLayoutId, Tag, Handle)
         && MassSubsystem->GetAttribute(Entity, Handle, Value) && FMath::IsFinite(Value);
-}
-
-bool UMassGASSubsystem::CaptureSource(const UMassEffectExecution& Execution, UAbilitySystemComponent* ASC,
-    FMassEntityHandle Entity, FMassEffectExecutionContext& Context) const
-{
-    Context.bSourceCaptured = true;
-    Context.SourceAttributeCount = 0;
-    if (!ASC && Entity.IsSet())
-        for (const auto& Endpoint : Endpoints)
-            if (Endpoint.ProxyEntity == Entity) { ASC = Endpoint.AbilitySystem.Get(); break; }
-    for (const auto& Attribute : Execution.AttributeBindings)
-    {
-        if (!Attribute.bSource) continue;
-        float Value = 0;
-        const bool bRead = ASC ? ReadGASAttribute(ASC, Attribute.AttributeTag, Value)
-            : ReadMassAttribute(Entity, Attribute.AttributeTag, Value);
-        if (!bRead) { if (Attribute.bOptional) continue; return false; }
-        if (Context.SourceAttributeCount >= Massbility::MaxExecutionAttributes) return false;
-        const auto Index = Context.SourceAttributeCount++;
-        Context.SourceAttributeTags[Index] = Attribute.AttributeTag;
-        Context.SourceAttributeValues[Index] = Value;
-    }
-    return true;
 }
 
 void UMassGASSubsystem::ReleaseRoutes()
 {
 	if (ExternalTargetSubsystem)
 	{
-		for (const FGameplayTag Tag : RegisteredRouteTags)
+		for (UClass* Class : RegisteredRoutes)
 		{
-			ExternalTargetSubsystem->UnregisterExternalOutputRoute(Tag);
+			ExternalTargetSubsystem->UnregisterExternalOutputRoute(Class);
 		}
 	}
-	RegisteredRouteTags.Reset();
+	RegisteredRoutes.Reset();
 }
 
 bool UMassGASSubsystem::BuildSnapshot(const FEndpoint& Endpoint,
@@ -359,7 +342,8 @@ bool UMassGASSubsystem::ApplyOutboundRequest(const FMassExternalOutputRequest& R
     auto* Target = ResolveAbilitySystem(Request.Target);
     const auto* Output = OutputSubsystem ? OutputSubsystem->FindOutput(Request.OutputId) : nullptr;
     const auto* Effect = Output && EffectSubsystem ? EffectSubsystem->FindEffectTemplate(Output->EffectId) : nullptr;
-    const int32* Index = Output ? OutboundMappingIndices.Find(Output->SemanticTag) : nullptr;
+    const int32* Index = Effect && Effect->Executions.Num() == 1
+        ? OutboundMappingIndices.Find(Effect->Executions[0].Execution.Get()) : nullptr;
     if (!Target || !Effect || !BridgeDefinition || !Index || Request.SetByCallerCount > Massbility::MaxEffectSetByCallerValues)
         return false;
     const auto& Entry = BridgeDefinition->Executions[*Index];
@@ -367,42 +351,33 @@ bool UMassGASSubsystem::ApplyOutboundRequest(const FMassExternalOutputRequest& R
     if (Effect->DurationPolicy != EMassEffectDurationPolicy::Instant || Effect->PeriodTicks != 0
         || !Effect->Modifiers.IsEmpty() || Effect->Executions.Num() != 1
         || Effect->Executions[0].Timing != EMassExecutionTiming::OnApplication
-        || !Effect->Executions[0].Execution->IsA(Entry.MassExecution->GetClass())
+        || Effect->Executions[0].Execution != Entry.MassExecution
         || Output->MagnitudeScale != 1.0f || Request.MagnitudeScale != 1.0f)
     { ++Stats.OutboundRejectedNoMapping; return false; }
-    // Configured strategy state must agree; skill variation belongs in parameters.
-    const bool* Compatible = OutboundContractCache.Find(Output->EffectId.Value);
-    if (!Compatible)
-    {
-        OutboundContractCache.Add(Output->EffectId.Value,
-            Effect->Executions[0].Execution->HasSameConfiguration(*Entry.MassExecution));
-        Compatible = OutboundContractCache.Find(Output->EffectId.Value);
-    }
-    if (!*Compatible) return false;
     auto* Actor = GetOrCreateBridgeActor();
     auto* SourceASC = Actor ? Actor->GetAbilitySystemComponent() : nullptr;
     if (!SourceASC) return false;
     auto* Context = new FMassGASGameplayEffectContext();
     FGameplayEffectContextHandle ContextHandle(Context);
     Context->SourceMassEntity = Request.Source;
-    Context->SemanticTag = Entry.ExecutionTag;
+    Context->SemanticTag = Output->SemanticTag;
+    Context->ExecutionIndex = *Index;
     Context->Origin = Request.Origin; Context->Direction = Request.Direction;
     Context->SimulationTick = Request.SimulationTick;
     Context->AddInstigator(Actor, Actor);
-    if (!CaptureSource(*Entry.MassExecution, nullptr, Request.Source, Context->SourceSnapshot)) return false;
     auto Spec = SourceASC->MakeOutgoingSpec(UMassGASBridgeGameplayEffect::StaticClass(), 1.0f, ContextHandle);
     if (!Spec.IsValid()) return false;
-    for (const auto& Parameter : Entry.MassExecution->Parameters)
-        Spec.Data->SetSetByCallerMagnitude(Parameter.DataTag, Parameter.DefaultValue);
     TSet<FGameplayTag> Seen;
     for (uint8 I = 0; I < Request.SetByCallerCount; ++I)
     {
         const auto& Value = Request.SetByCallerValues[I];
-        if (!FMath::IsFinite(Value.Value) || Seen.Contains(Value.DataTag)
-            || !Entry.MassExecution->Parameters.ContainsByPredicate([&](const auto& P) { return P.DataTag == Value.DataTag; })) return false;
+        if (!Value.DataTag.IsValid() || !FMath::IsFinite(Value.Value) || Seen.Contains(Value.DataTag)) return false;
         Seen.Add(Value.DataTag);
         Spec.Data->SetSetByCallerMagnitude(Value.DataTag, Value.Value);
     }
+    FString Error;
+    if (!Entry.GASExecution.GetDefaultObject()->ValidateParameters(*Spec.Data, Error))
+    { UE_LOG(LogMassbilityGAS, Warning, TEXT("Execution rejected: %s"), *Error); return false; }
     SourceASC->ApplyGameplayEffectSpecToTarget(*Spec.Data, Target);
     ++Stats.OutboundSpecsApplied;
     return true;
@@ -496,16 +471,13 @@ bool UMassGASSubsystem::ApplyGameplayEffectSpecToMassTarget(const FGameplayEffec
     Request.ExecutionContext.Origin = Hit ? Hit->TraceStart : Spec.GetContext().GetOrigin();
     Request.ExecutionContext.Direction = Hit ? (Hit->ImpactPoint - Hit->TraceStart).GetSafeNormal() : FVector::ZeroVector;
     Request.ExecutionContext.RequestTick = MassSubsystem->GetSimulationClock().GetCurrentTick();
-    if (!CaptureSource(*Entry.MassExecution, SourceASC, {}, Request.ExecutionContext)) return false;
-    if (!Spec.SetByCallerNameMagnitudes.IsEmpty()) return false;
+    if (!Spec.SetByCallerNameMagnitudes.IsEmpty() || Spec.SetByCallerTagMagnitudes.Num() > Massbility::MaxEffectSetByCallerValues) return false;
+    FString Error;
+    if (!Entry.GASExecution.GetDefaultObject()->ValidateParameters(Spec, Error))
+    { UE_LOG(LogMassbilityGAS, Warning, TEXT("Execution rejected: %s"), *Error); return false; }
     for (const auto& Value : Spec.SetByCallerTagMagnitudes)
-        if (!FMath::IsFinite(Value.Value) || !Entry.MassExecution->Parameters.ContainsByPredicate(
-            [&](const auto& P) { return P.DataTag == Value.Key; })) return false;
-    for (const auto& Parameter : Entry.MassExecution->Parameters)
-    {
-        const float Value = Spec.GetSetByCallerMagnitude(Parameter.DataTag, false, Parameter.DefaultValue);
-        if (!FMath::IsFinite(Value) || !Request.SetSetByCallerMagnitude(Parameter.DataTag, Value)) return false;
-    }
+        if (!Value.Key.IsValid() || !FMath::IsFinite(Value.Value)
+            || !Request.SetSetByCallerMagnitude(Value.Key, Value.Value)) return false;
     if (!EffectSubsystem->QueueEffectSpec(Request)) return false;
     ++Stats.InboundAppliedAsEffect;
     return true;
