@@ -17,6 +17,11 @@
 #include "Movement/MassUnitMovementFragments.h"
 #include "Shape/MassUnitShapeFragments.h"
 
+const UMassUnitDefinition* UMassRuntimeSubsystem::FindUnitDefinition(uint16 UnitDefinitionId) const
+{
+	return UnitDefinitions.IsValidIndex(UnitDefinitionId) ? UnitDefinitions[UnitDefinitionId].Get() : nullptr;
+}
+
 void UMassRuntimeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);

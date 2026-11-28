@@ -26,6 +26,11 @@
 	],
 	"Modules": [
 		{
+			"Name": "MassbilityPresentation",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
 			"Name": "MassbilityEditor",
 			"Type": "Editor",
 			"LoadingPhase": "PostEngineInit"

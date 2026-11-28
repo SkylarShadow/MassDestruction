@@ -6,6 +6,7 @@
 #include "Engine/DataAsset.h"
 #include "Attributes/MassAttributeSet.h"
 #include "GameplayTagContainer.h"
+#include "Visual/MassUnitVisualTrait.h"
 
 #include "MassUnitDefinition.generated.h"
 
@@ -38,6 +39,7 @@ public:
 	float GetInitialMaxHealth() const { return InitialMaxHealth; }
 	float GetInitialMoveSpeed() const { return InitialMoveSpeed; }
 	const UMassUnitMovementTrait* GetMovementTrait() const { return MovementTrait; }
+	const UMassUnitVisualTrait* GetVisualTrait() const { return VisualTrait; }
 	const UMassUnitShapeTrait* GetMovementShape() const { return MovementShape; }
 	const UMassUnitShapeTrait* GetHitShape() const { return HitShape; }
 	int32 GetTeamId() const { return TeamId; }
@@ -45,6 +47,10 @@ public:
 	const TArray<TObjectPtr<UMassAbilityDefinition>>& GetAbilities() const { return Abilities; }
 
 private:
+	/** Optional presentation configuration; simulation also supports invisible units. */
+	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Visual", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMassUnitVisualTrait> VisualTrait;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Attributes", meta = (AllowPrivateAccess = "true"))
 	TArray<TObjectPtr<UMassAttributeSet>> AttributeSets;
 

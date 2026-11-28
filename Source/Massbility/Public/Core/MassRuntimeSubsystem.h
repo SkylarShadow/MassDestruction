@@ -31,6 +31,8 @@ public:
 	virtual bool DoesSupportWorldType(EWorldType::Type WorldType) const override;
 
 	static UMassRuntimeSubsystem* Get(const UObject* WorldContextObject);
+	/** Shared definition lookup for optional consumers such as presentation backends. */
+	const UMassUnitDefinition* FindUnitDefinition(uint16 UnitDefinitionId) const;
 
 	FMassEntityHandle CreateUnit(const UMassUnitDefinition& UnitDefinition);
 	FMassEntityHandle CreateUnit(const UMassUnitDefinition& UnitDefinition, const FTransform& Transform);
