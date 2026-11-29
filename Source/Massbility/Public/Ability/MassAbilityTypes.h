@@ -130,6 +130,12 @@ struct MASSBILITY_API FMassAbilityRequest
 	uint8 AbilitySlot = 0;
 	/** 对该次能力输出统一施加的倍率。 */
 	float MagnitudeScale = 1.0f;
+	uint32 RequestId = 0;
+};
+
+enum class EMassAbilityRequestStatus : uint8
+{
+	None, Pending, Running, Succeeded, Failed, Cancelled
 };
 
 struct MASSBILITY_API FMassAbilityEventRequest

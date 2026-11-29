@@ -34,8 +34,42 @@ The built-in resolver sweeps the upright movement capsule against the trait's
 world collision channel. Ignore passes through; Stop ends on a hit; Slide
 projects the remaining displacement along the hit surface and sweeps again.
 Ground movement also traces downward and falls when no ground is found.
-Mass entities are not physical blockers for these world queries, and local
-avoidance is not implemented here.
+Mass entities are not physical blockers for these world queries. Optional soft
+separation is handled before the world query as described below.
+
+## Soft separation
+
+Set an instanced `SeparationTrait` on each participating UnitDef. All enabled
+units share a snapshot grid regardless of definition or team. No trait means
+no participation. Radius defaults to MovementShape radius; Point shapes need
+an explicit radius. HalfHeight filters vertically separated units. Zero
+PushWeight prevents separation from moving a unit, but it still repels others.
+Dead/dying units are excluded. This is approximate XY overlap relief, not path
+planning or rigid-body simulation.
+
+Settings and cached velocity live in `FMassUnitMovementFragment`. Native skill
+code can set `Movement.Separation.bSuppressed` for a dash and restore it when
+the skill finishes; suppression removes both pushing and being pushed.
+Forced movement otherwise participates. Its existing collision policy still
+applies, including Ignore. No world Sweep frequency has been changed.
+
+The movement processor builds an immutable position snapshot, computes each
+unit's correction with ParallelFor, then adds it after ordinary/forced movement
+selection and before world collision resolution. No worker accesses UWorld or
+writes another unit. Existing MovementShape local offsets are respected.
+
+Console settings: `mass.Separation.Candidates` (64),
+`mass.Separation.Neighbors` (12), `mass.Separation.Interval` (1, clamped 1–16).
+Intervals stagger by entity index, with exponentially decaying cached velocity
+between updates. Candidate scans and accepted neighbors are both bounded;
+bucket sampling rotates each tick. Cell width is the largest unit diameter,
+so only nine cells are visited. Extremely mixed sizes/dense crowds reduce
+sampling quality rather than increasing per-unit query work without bound.
+Grid building remains linear in participating units every simulation tick.
+
+Unreal Insights scopes: MassUnitMovement, MassSeparationSnapshot,
+MassSeparationSolve. Profile 1k/10k/100k scenes separately; these budgets do not
+guarantee 100k-unit frame rates, especially with existing per-unit world queries.
 
 ## Current limits
 

@@ -21,7 +21,7 @@ struct MASSBILITY_API FMassStateTagBinding
 	TArray<FGameplayTag> GrantedTags;
 };
 
-UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Massbility"))
+UCLASS(Config = Massbility, DefaultConfig, meta = (DisplayName = "Massbility"))
 class MASSBILITY_API UMassRuntimeSettings : public UDeveloperSettings
 {
 	GENERATED_BODY()

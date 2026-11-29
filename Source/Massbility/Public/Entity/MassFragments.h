@@ -94,6 +94,11 @@ struct MASSBILITY_API FMassAbilityFragment : public FMassFragment
 	uint8 ActiveSlot = 0;
 	bool bInActiveAbilityList = false;
 	uint32 LastActivatedTick = MAX_uint32;
+	/** One tracked caller per entity. Terminal result remains available until explicitly released. */
+	uint32 TrackedRequestId = 0;
+	uint32 TrackedInstanceId = 0;
+	EMassAbilityRequestStatus RequestStatus = EMassAbilityRequestStatus::None;
+	EMassAbilityFailure RequestFailure = EMassAbilityFailure::None;
 };
 
 /** Cached target selected by the low-frequency targeting pass. */

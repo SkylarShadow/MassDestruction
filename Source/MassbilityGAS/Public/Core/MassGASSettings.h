@@ -9,7 +9,7 @@
 
 class UMassGASBridgeDefinition;
 
-UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Massbility GAS"))
+UCLASS(Config = Massbility, DefaultConfig, meta = (DisplayName = "Massbility GAS"))
 class MASSBILITYGAS_API UMassGASSettings : public UDeveloperSettings
 {
 	GENERATED_BODY()

@@ -3,6 +3,8 @@
 // Entity Factory 将 Unit Definition 转换为 Mass Entity 初始化数据。
 
 #include "Entity/MassEntityFactory.h"
+#include "Behavior/MassUnitBehaviorTrait.h"
+#include "Behavior/MassBehaviorFragments.h"
 
 #include "Ability/MassAbilitySubsystem.h"
 #include "Core/MassRuntimeSubsystem.h"
@@ -18,6 +20,7 @@
 #include "Shape/MassUnitShapeTrait.h"
 #include "Movement/MassUnitMovementFragments.h"
 #include "Movement/MassUnitMovementTrait.h"
+#include "Movement/MassUnitSeparationTrait.h"
 
 
 //根据一个 UMassUnitDefinition，创建并初始化一个完整的 Mass Entity
@@ -55,6 +58,13 @@ FMassEntityHandle FMassEntityFactory::Create(UMassRuntimeSubsystem& Subsystem,
 	}
 
 	FMassEntityManager& EntityManager = Subsystem.EntitySubsystem->GetMutableEntityManager();
+	const UMassUnitBehaviorTrait* Behavior = UnitDefinition.GetBehaviorTrait();
+	FString BehaviorError;
+	if (Behavior && !Behavior->Validate(Subsystem, UnitDefinition, bGrantAbilities, BehaviorError))
+	{
+		UE_LOG(LogMassbility, Error, TEXT("Invalid behavior for '%s': %s"), *UnitDefinition.GetPathName(), *BehaviorError);
+		return {};
+	}
 	// Archetype 决定实体拥有的 Fragment；创建失败时不继续写入实体数据。
 	const FMassArchetypeHandle Archetype = Subsystem.GetOrCreateUnitArchetype();
 	if (!Archetype.IsValid())
@@ -119,6 +129,13 @@ FMassEntityHandle FMassEntityFactory::Create(UMassRuntimeSubsystem& Subsystem,
 		MovementTrait->InitializeEntity(EntityManager, Entity, Movement);
 	}
 
+	if (const UMassUnitSeparationTrait* Separation = UnitDefinition.GetSeparationTrait())
+	{
+		FMassEntityView View(EntityManager, Entity);
+		const auto& Shape = View.GetFragmentData<FMassUnitMovementShapeFragment>().Shape;
+		View.GetFragmentData<FMassUnitMovementFragment>().Separation = Separation->Compile(Shape.Radius, Shape.HalfHeight);
+	}
+
 	const FMassCompiledAbilityLoadout* Loadout = AbilitySubsystem
 		? AbilitySubsystem->FindLoadout(AbilityLoadoutId) : nullptr;
 	if (Loadout && Loadout->AbilityCount > 0)
@@ -126,6 +143,16 @@ FMassEntityHandle FMassEntityFactory::Create(UMassRuntimeSubsystem& Subsystem,
 		EntityManager.AddTagToEntity(Entity, FMassHasAbilitiesTag::StaticStruct());
 	}
 	EntityManager.AddTagToEntity(Entity, FMassCustomMovementTag::StaticStruct());
+	if (Behavior)
+	{
+		if (!Behavior->InitializeEntity(Subsystem, EntityManager, Entity, BehaviorError))
+		{
+			UE_LOG(LogMassbility, Error, TEXT("Behavior initialization failed: %s"), *BehaviorError);
+			EntityManager.DestroyEntity(Entity);
+			return {};
+		}
+		EntityManager.AddTagToEntity(Entity, FMassAIControlledTag::StaticStruct());
+	}
 
 	return Entity;
 }

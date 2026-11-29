@@ -41,6 +41,11 @@ public:
 	bool QueueAbilityEvent(FMassEntityHandle Source, uint32 InstanceId, FGameplayTag EventTag);
 	/** The caller may use this ID to correlate animation notifications with the current activation. */
 	uint32 GetActiveInstanceId(FMassEntityHandle Source) const;
+	/** Returns zero if another tracked caller owns the mailbox, or submission is invalid. */
+	uint32 QueueTrackedAbility(FMassEntityHandle Source, uint8 AbilitySlot, FMassEntityHandle ExplicitTarget = {});
+	EMassAbilityRequestStatus GetRequestStatus(FMassEntityHandle Source, uint32 RequestId) const;
+	/** Cancels an unconsumed request; an already activated ability continues independently. */
+	void ReleaseTrackedRequest(FMassEntityHandle Source, uint32 RequestId);
 
 	const FMassCompiledAbility* FindAbility(FMassAbilityId AbilityId) const;
 	const FMassCompiledAbilityLoadout* FindLoadout(uint16 LoadoutId) const;
@@ -51,6 +56,7 @@ public:
 		uint32 CurrentTick, TFunctionRef<bool(uint8)> FireEvent);
 
 private:
+	friend class FMassAIAbilityRequestsTest;
 	friend class UMassAbilityProcessor;
 
 	/** 把数据转换为 Tick、Tag Mask 和 OutputId 组成的热路径结构。 */
@@ -67,7 +73,7 @@ private:
 		FMassEntityHandle Target, const FMassOutputId* OutputIds, uint8 OutputCount,
 		float MagnitudeScale, uint32 CurrentTick);
 	void ProcessActiveAbilities(FMassEntityManager& EntityManager, uint32 CurrentTick);
-	void EndAbility(FMassAbilityFragment& State);
+	void EndAbility(FMassAbilityFragment& State, bool bCancelled = false);
 	bool FireEvent(FMassEntityManager& EntityManager, FMassEntityHandle Source,
 		FMassAbilityFragment& State, const FMassCompiledAbility& Ability, uint8 EventIndex, uint32 CurrentTick);
 	/** 更新尝试、成功和分类失败统计。 */
@@ -106,6 +112,7 @@ private:
 	TArray<FMassAbilityEventRequest> PendingEvents;
 	TArray<FMassEntityHandle> ActiveEntities;
 	uint32 NextInstanceId = 1;
+	uint32 NextRequestId = 1;
 	uint32 LastProcessedActiveTick = MAX_uint32;
 	/** 能力激活运行统计。 */
 	FMassAbilityStats Stats;

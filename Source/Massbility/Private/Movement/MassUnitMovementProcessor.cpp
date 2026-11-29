@@ -10,6 +10,16 @@
 #include "MassMovementFragments.h"
 #include "Shape/MassUnitShapeFragments.h"
 #include "Engine/World.h"
+#include "Async/ParallelFor.h"
+#include "HAL/IConsoleManager.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+
+namespace
+{
+	TAutoConsoleVariable<int32> SeparationCandidates(TEXT("mass.Separation.Candidates"), 64, TEXT("Maximum candidate tests per separation update."));
+	TAutoConsoleVariable<int32> SeparationNeighbors(TEXT("mass.Separation.Neighbors"), 12, TEXT("Maximum overlapping neighbors per separation update."));
+	TAutoConsoleVariable<int32> SeparationInterval(TEXT("mass.Separation.Interval"), 1, TEXT("Update each unit every N simulation ticks; staggered by entity index."));
+}
 
 UMassUnitMovementProcessor::UMassUnitMovementProcessor() : MovementQuery(*this)
 {
@@ -50,7 +60,48 @@ void UMassUnitMovementProcessor::Execute(FMassEntityManager& EntityManager, FMas
 	Forced->Stats.Active = 0;
 	Forced->FlushRequests(EntityManager, Context, Tick);
 	const float Dt = 1.0f / Runtime->GetSimulationClock().GetTicksPerSecond();
-	MovementQuery.ForEachEntityChunk(Context, [World, Forced, Tick, Dt](FMassExecutionContext& Chunk)
+	TRACE_CPUPROFILER_EVENT_SCOPE(MassUnitMovement);
+	FMassSeparationGrid Grid;
+	TArray<FMassSeparationSample> Samples;
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(MassSeparationSnapshot);
+		MovementQuery.ForEachEntityChunk(Context, [&Samples](FMassExecutionContext& Chunk)
+		{
+			const auto Movements = Chunk.GetFragmentView<FMassUnitMovementFragment>();
+			const auto States = Chunk.GetFragmentView<FMassStateFragment>();
+			const auto Transforms = Chunk.GetFragmentView<FTransformFragment>();
+			const auto Shapes = Chunk.GetFragmentView<FMassUnitMovementShapeFragment>();
+			for (auto It = Chunk.CreateEntityIterator(); It; ++It)
+			{
+				const auto& Settings = Movements[It].Separation;
+				if (!Settings.bEnabled || Settings.bSuppressed || EnumHasAnyFlags(States[It].StateFlags, EMassStateFlags::Dying | EMassStateFlags::Dead)) continue;
+				FMassSeparationSample Sample;
+				Sample.Entity = Chunk.GetEntity(It);
+				Sample.Center = Transforms[It].GetTransform().GetLocation()
+					+ Transforms[It].GetTransform().GetRotation().RotateVector(Shapes[It].Shape.LocalOffset);
+				Sample.Settings = Settings;
+				Samples.Add(Sample);
+			}
+		});
+		Grid.Build(MoveTemp(Samples));
+	}
+	const int32 Interval = FMath::Clamp(SeparationInterval.GetValueOnGameThread(), 1, 16);
+	const int32 Candidates = FMath::Clamp(SeparationCandidates.GetValueOnGameThread(), 1, 256);
+	const int32 Neighbors = FMath::Clamp(SeparationNeighbors.GetValueOnGameThread(), 1, 64);
+	TArray<FVector> Corrections;
+	Corrections.SetNumZeroed(Grid.Samples.Num());
+	TMap<FMassEntityHandle, int32> SampleIndices;
+	SampleIndices.Reserve(Grid.Samples.Num());
+	for (int32 I = 0; I < Grid.Samples.Num(); ++I) SampleIndices.Add(Grid.Samples[I].Entity, I);
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(MassSeparationSolve);
+		ParallelFor(Grid.Samples.Num(), [&](int32 I)
+		{
+			if ((static_cast<uint32>(Grid.Samples[I].Entity.Index) + Tick) % Interval == 0)
+				Corrections[I] = Grid.Solve(I, Tick, Candidates, Neighbors);
+		});
+	}
+	MovementQuery.ForEachEntityChunk(Context, [World, Forced, Tick, Dt, Interval, &SampleIndices, &Corrections](FMassExecutionContext& Chunk)
 	{
 		const TConstArrayView<FMassStateFragment> States = Chunk.GetFragmentView<FMassStateFragment>();
 		TArrayView<FMassForcedMovementFragment> ForcedStates = Chunk.GetMutableFragmentView<FMassForcedMovementFragment>();
@@ -68,6 +119,13 @@ void UMassUnitMovementProcessor::Execute(FMassEntityManager& EntityManager, FMas
 			FVector Delta = FVector::ZeroVector;
 			bool bLastForcedTick = false;
 			const bool bForced = ForcedState.bActive;
+			if (const int32* SampleIndex = SampleIndices.Find(Entity))
+			{
+				if ((static_cast<uint32>(Entity.Index) + Tick) % Interval == 0)
+					Movement.SeparationVelocity = Corrections[*SampleIndex];
+				else Movement.SeparationVelocity *= FMath::Exp(-6.f * Dt);
+			}
+			else Movement.SeparationVelocity = FVector::ZeroVector;
 			if (bForced)
 			{
 				Forced->TickEntity(Tick, Dt, States[It], Start, ForcedState, Delta, bLastForcedTick);
@@ -77,6 +135,8 @@ void UMassUnitMovementProcessor::Execute(FMassEntityManager& EntityManager, FMas
 				Delta = Movement.DesiredDelta;
 			}
 			FMassMovementResolveParams Params;
+			// Applied after forced/ordinary selection so knockback also participates.
+			Delta += Movement.SeparationVelocity * Dt;
 			Params.Entity = Entity;
 			Params.CurrentLocation = Start;
 			Params.CurrentRotation = Transforms[It].GetTransform().GetRotation();

@@ -3,6 +3,7 @@
 // Targeting Processor 构建空间索引，并为实体缓存当前目标。
 
 #include "Targeting/MassTargetingProcessor.h"
+#include "Behavior/MassBehaviorFragments.h"
 
 #include "Ability/MassAbilitySubsystem.h"
 #include "Core/MassRuntimeSubsystem.h"
@@ -92,6 +93,7 @@ void UMassTargetingProcessor::ConfigureQueries(const TSharedRef<FMassEntityManag
 	TargetingQuery.AddRequirement<FMassStateFragment>(EMassFragmentAccess::ReadOnly);
 	TargetingQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
 	TargetingQuery.AddTagRequirement<FMassHasAbilitiesTag>(EMassFragmentPresence::All);
+	TargetingQuery.AddTagRequirement<FMassAIControlledTag>(EMassFragmentPresence::None);
 }
 
 void UMassTargetingProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)

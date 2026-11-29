@@ -5,6 +5,7 @@
 #include "Core/MassRuntimeSettings.h"
 #include "Effect/MassEffectDefinition.h"
 #include "Entity/MassUnitDefinition.h"
+#include "Behavior/MassUnitBehaviorTrait.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/Paths.h"
 #include "Tags/MassRuntimeTagCatalog.h"
@@ -169,6 +170,12 @@ FMassRuntimeTagScan FMassRuntimeTagCatalogGenerator::Scan()
         if (const UMassUnitDefinition* Unit = Cast<UMassUnitDefinition>(Asset))
         {
             Add(Result, Unit->GetInitialRuntimeTags(), Path + TEXT(".InitialRuntimeTags"));
+            if (const UMassUnitBehaviorTrait* Behavior = Unit->GetBehaviorTrait())
+            {
+                FGameplayTagContainer Tags;
+                Behavior->GetRuntimeTagRequirements(Tags);
+                Add(Result, Tags, Path + TEXT(".BehaviorTrait.RuntimeTags"));
+            }
         }
         else if (const UMassAbilityDefinition* Ability = Cast<UMassAbilityDefinition>(Asset))
         {

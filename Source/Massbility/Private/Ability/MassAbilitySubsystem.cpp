@@ -207,6 +207,43 @@ bool UMassAbilitySubsystem::QueueAbility(const FMassEntityHandle Source, const u
 	return true;
 }
 
+uint32 UMassAbilitySubsystem::QueueTrackedAbility(FMassEntityHandle Source, uint8 AbilitySlot, FMassEntityHandle ExplicitTarget)
+{
+	if (!IsInGameThread() || !EntitySubsystem) return 0;
+	FMassEntityManager& Manager = EntitySubsystem->GetMutableEntityManager();
+	FMassAbilityFragment* State = Manager.IsEntityValid(Source) ? Manager.GetFragmentDataPtr<FMassAbilityFragment>(Source) : nullptr;
+	if (!State || State->TrackedRequestId != 0) return 0;
+	uint32 Id = NextRequestId++;
+	if (Id == 0) Id = NextRequestId++;
+	State->TrackedRequestId = Id;
+	State->TrackedInstanceId = 0;
+	State->RequestStatus = EMassAbilityRequestStatus::Pending;
+	State->RequestFailure = EMassAbilityFailure::None;
+	PendingRequests.Add({Source, ExplicitTarget, AbilitySlot, 1.0f, Id});
+	return Id;
+}
+
+EMassAbilityRequestStatus UMassAbilitySubsystem::GetRequestStatus(FMassEntityHandle Source, uint32 RequestId) const
+{
+	if (!EntitySubsystem || RequestId == 0) return EMassAbilityRequestStatus::None;
+	const FMassEntityManager& Manager = EntitySubsystem->GetEntityManager();
+	const FMassAbilityFragment* State = Manager.IsEntityValid(Source) ? Manager.GetFragmentDataPtr<FMassAbilityFragment>(Source) : nullptr;
+	return State && State->TrackedRequestId == RequestId ? State->RequestStatus : EMassAbilityRequestStatus::None;
+}
+
+void UMassAbilitySubsystem::ReleaseTrackedRequest(FMassEntityHandle Source, uint32 RequestId)
+{
+	if (!EntitySubsystem || RequestId == 0) return;
+	FMassEntityManager& Manager = EntitySubsystem->GetMutableEntityManager();
+	FMassAbilityFragment* State = Manager.IsEntityValid(Source) ? Manager.GetFragmentDataPtr<FMassAbilityFragment>(Source) : nullptr;
+	if (State && State->TrackedRequestId == RequestId)
+	{
+		State->TrackedRequestId = 0;
+		State->TrackedInstanceId = 0;
+		State->RequestStatus = EMassAbilityRequestStatus::None;
+	}
+}
+
 bool UMassAbilitySubsystem::QueueAbilityEvent(const FMassEntityHandle Source, const uint32 InstanceId, const FGameplayTag EventTag)
 {
 	if (!IsInGameThread() || !Source.IsSet() || InstanceId == 0 || !EventTag.IsValid() || !EntitySubsystem)
@@ -358,8 +395,19 @@ void UMassAbilitySubsystem::FlushRequests(FMassEntityManager& EntityManager, con
 	// 按入队顺序执行，保证同一 Tick 的手动请求结果可预测。
 	for (const FMassAbilityRequest& Request : PendingRequests)
 	{
-		RecordResult(TryActivate(EntityManager, Request.Source, Request.AbilitySlot,
-			Request.ExplicitTarget, Request.MagnitudeScale, CurrentTick));
+		FMassAbilityFragment* State = EntityManager.IsEntityValid(Request.Source)
+			? EntityManager.GetFragmentDataPtr<FMassAbilityFragment>(Request.Source) : nullptr;
+		if (Request.RequestId && (!State || State->TrackedRequestId != Request.RequestId)) continue;
+		const EMassAbilityFailure Failure = TryActivate(EntityManager, Request.Source, Request.AbilitySlot,
+			Request.ExplicitTarget, Request.MagnitudeScale, CurrentTick);
+		RecordResult(Failure);
+		if (Request.RequestId && State)
+		{
+			State->RequestFailure = Failure;
+			State->TrackedInstanceId = Failure == EMassAbilityFailure::None ? State->ActiveInstanceId : 0;
+			State->RequestStatus = Failure != EMassAbilityFailure::None ? EMassAbilityRequestStatus::Failed
+				: (State->ActiveInstanceId ? EMassAbilityRequestStatus::Running : EMassAbilityRequestStatus::Succeeded);
+		}
 	}
 	PendingRequests.Reset();
 }
@@ -506,7 +554,7 @@ EMassAbilityFailure UMassAbilitySubsystem::TryActivate(FMassEntityManager& Entit
 			if (Ability->Events[Index].Trigger == EMassAbilityEventTrigger::OnBegin
 				&& !FireEvent(EntityManager, Source, *AbilityState, *Ability, Index, CurrentTick))
 			{
-			EndAbility(*AbilityState);
+				EndAbility(*AbilityState, true);
 			return EMassAbilityFailure::OutputRejected;
 			}
 		}
@@ -566,8 +614,12 @@ bool UMassAbilitySubsystem::QueueCompiledOutputs(FMassEntityManager& EntityManag
 	return OutputSubsystem->QueueOutputs(MakeArrayView(Requests.GetData(), OutputCount));
 }
 
-void UMassAbilitySubsystem::EndAbility(FMassAbilityFragment& State)
+void UMassAbilitySubsystem::EndAbility(FMassAbilityFragment& State, const bool bCancelled)
 {
+	if (State.RequestStatus == EMassAbilityRequestStatus::Running && State.TrackedInstanceId == State.ActiveInstanceId)
+	{
+		State.RequestStatus = bCancelled ? EMassAbilityRequestStatus::Cancelled : EMassAbilityRequestStatus::Succeeded;
+	}
 	State.ActiveInstanceId = 0;
 	State.ActiveStartTick = 0;
 	State.ActiveEndTick = 0;
@@ -591,7 +643,7 @@ bool UMassAbilitySubsystem::FireEvent(FMassEntityManager& EntityManager, const F
 		EMassStateFlags::AbilityBlocked | EMassStateFlags::Dying | EMassStateFlags::Dead)
 		|| SourceState->EffectBlockedAbilityTags.ContainsAny(Ability.AbilityTags))
 	{
-		EndAbility(State);
+		EndAbility(State, true);
 		return false;
 	}
 	const FTransformFragment* SourceTransform = EntityManager.GetFragmentDataPtr<FTransformFragment>(Source);
@@ -642,7 +694,7 @@ bool UMassAbilitySubsystem::FireEvent(FMassEntityManager& EntityManager, const F
 	if (!QueueCompiledOutputs(EntityManager, Source, Target, Event.OutputIds.GetData(),
 		Event.OutputCount, State.ActiveMagnitudeScale, CurrentTick))
 	{
-		EndAbility(State);
+		EndAbility(State, true);
 		return false;
 	}
 	State.FiredEventMask |= Bit;
@@ -669,7 +721,7 @@ void UMassAbilitySubsystem::ProcessActiveAbilities(FMassEntityManager& EntityMan
 			? FindAbility(Loadout->AbilityIds[State->ActiveSlot]) : nullptr;
 		if (!Ability)
 		{
-			EndAbility(*State);
+			EndAbility(*State, true);
 			continue;
 		}
 		if (Ability->EndEventTag.IsValid() && Request.EventTag == Ability->EndEventTag)
@@ -709,7 +761,7 @@ void UMassAbilitySubsystem::ProcessActiveAbilities(FMassEntityManager& EntityMan
 				EMassStateFlags::AbilityBlocked | EMassStateFlags::Dying | EMassStateFlags::Dead)
 				|| SourceState->EffectBlockedAbilityTags.ContainsAny(Ability->AbilityTags))
 			{
-				EndAbility(*State);
+				EndAbility(*State, true);
 			}
 			else
 			{

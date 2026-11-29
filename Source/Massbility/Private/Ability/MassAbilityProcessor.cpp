@@ -1,5 +1,6 @@
 // Copyright MassDestruction. All Rights Reserved.
 #include "Ability/MassAbilityProcessor.h"
+#include "Behavior/MassBehaviorFragments.h"
 
 #include "Ability/MassAbilitySubsystem.h"
 #include "Core/MassRuntimeSubsystem.h"
@@ -33,6 +34,7 @@ void UMassAbilityProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager
 	AbilityQuery.AddRequirement<FMassUnitFragment>(EMassFragmentAccess::ReadOnly);
 	AbilityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
 	AbilityQuery.AddTagRequirement<FMassHasAbilitiesTag>(EMassFragmentPresence::All);
+	AbilityQuery.AddTagRequirement<FMassAIControlledTag>(EMassFragmentPresence::None);
 }
 
 // 消费主动能力请求，并为每个实体尝试一次自动能力。

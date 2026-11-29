@@ -11,8 +11,10 @@
 #include "MassUnitDefinition.generated.h"
 
 class UMassAbilityDefinition;
+class UMassUnitBehaviorTrait;
 class UMassUnitMovementTrait;
 class UMassUnitShapeTrait;
+class UMassUnitSeparationTrait;
 
 USTRUCT(BlueprintType)
 struct FMassAttributeInitialValue
@@ -33,12 +35,14 @@ class MASSBILITY_API UMassUnitDefinition : public UPrimaryDataAsset
 	GENERATED_BODY()
 
 public:
+	const UMassUnitBehaviorTrait* GetBehaviorTrait() const { return BehaviorTrait; }
 	const TArray<TObjectPtr<UMassAttributeSet>>& GetAttributeSets() const { return AttributeSets; }
 	const TArray<FMassAttributeInitialValue>& GetInitialAttributeValues() const { return InitialAttributeValues; }
 	float GetInitialHealth() const { return InitialHealth; }
 	float GetInitialMaxHealth() const { return InitialMaxHealth; }
 	float GetInitialMoveSpeed() const { return InitialMoveSpeed; }
 	const UMassUnitMovementTrait* GetMovementTrait() const { return MovementTrait; }
+	const UMassUnitSeparationTrait* GetSeparationTrait() const { return SeparationTrait; }
 	const UMassUnitVisualTrait* GetVisualTrait() const { return VisualTrait; }
 	const UMassUnitShapeTrait* GetMovementShape() const { return MovementShape; }
 	const UMassUnitShapeTrait* GetHitShape() const { return HitShape; }
@@ -47,6 +51,10 @@ public:
 	const TArray<TObjectPtr<UMassAbilityDefinition>>& GetAbilities() const { return Abilities; }
 
 private:
+	/** Null preserves legacy automatic targeting/abilities. A configured idle tree explicitly takes control. */
+	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|AI", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMassUnitBehaviorTrait> BehaviorTrait;
+
 	/** Optional presentation configuration; simulation also supports invisible units. */
 	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Visual", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitVisualTrait> VisualTrait;
@@ -68,6 +76,9 @@ private:
     
 	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitMovementTrait> MovementTrait;
+
+	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMassUnitSeparationTrait> SeparationTrait;
     
 	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitShapeTrait> MovementShape;
