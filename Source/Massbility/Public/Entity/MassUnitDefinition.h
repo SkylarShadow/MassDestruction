@@ -46,6 +46,10 @@ public:
 	const UMassUnitVisualTrait* GetVisualTrait() const { return VisualTrait; }
 	const UMassUnitShapeTrait* GetMovementShape() const { return MovementShape; }
 	const UMassUnitShapeTrait* GetHitShape() const { return HitShape; }
+	bool ShouldDebugMovementShape() const { return bDebugMovementShape; }
+	bool ShouldDebugHitShape() const { return bDebugHitShape; }
+	FColor GetMovementShapeDebugColor() const { return MovementShapeDebugColor; }
+	FColor GetHitShapeDebugColor() const { return HitShapeDebugColor; }
 	int32 GetTeamId() const { return TeamId; }
 	const FGameplayTagContainer& GetInitialRuntimeTags() const { return InitialRuntimeTags; }
 	const TArray<TObjectPtr<UMassAbilityDefinition>>& GetAbilities() const { return Abilities; }
@@ -85,6 +89,18 @@ private:
     
 	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Hit", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitShapeTrait> HitShape;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Massbility|Debug")
+	bool bDebugMovementShape = false;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Massbility|Debug")
+	FColor MovementShapeDebugColor = FColor::Cyan;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Massbility|Debug")
+	bool bDebugHitShape = false;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Massbility|Debug")
+	FColor HitShapeDebugColor = FColor::Orange;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Unit", meta = (AllowPrivateAccess = "true"))
 	int32 TeamId = 0;   //TODO: 要不要移出，或者单独分一个fragment
