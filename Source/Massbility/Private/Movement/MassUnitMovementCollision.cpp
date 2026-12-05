@@ -40,6 +40,7 @@ FMassMovementResolveResult MassUnitMovementCollision::Resolve(UWorld& World,
 	const FVector Start = Params.CurrentLocation + ShapeOffset;
 	const FVector End = Start + Params.DesiredDelta;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(MassUnitMovement), false);
+	if (AActor* Owner = Movement.OwnerActor.Get()) Query.AddIgnoredActor(Owner);
 	FHitResult Hit;
 	if (!TraceMovement(World, Start, End, Params.CurrentRotation, Shape,
 		Movement.WorldCollisionChannel.GetValue(), Query, Hit) || !Hit.bBlockingHit)
@@ -83,6 +84,7 @@ bool MassUnitMovementCollision::FindGround(UWorld& World, const FTransform& Tran
 {
 	FHitResult Hit;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(MassUnitGround), false);
+	if (AActor* Owner = Movement.OwnerActor.Get()) Query.AddIgnoredActor(Owner);
 	const FVector ShapeCenter = Transform.GetLocation() + Transform.GetRotation().RotateVector(Shape.LocalOffset);
 	const float GroundOffset = Shape.GroundOffset();
 	// Start slightly above a point resting exactly on the surface so the trace can still find it.

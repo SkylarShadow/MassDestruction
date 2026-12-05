@@ -1,4 +1,5 @@
 #include "Movement/MassUnitMovementProcessor.h"
+#include "Agent/MassUnitAgentFragments.h"
 #include "Movement/MassUnitMovementCollision.h"
 #include "Movement/MassUnitMovementFragments.h"
 #include "Movement/MassForcedMovementFragments.h"
@@ -21,7 +22,7 @@ namespace
 	TAutoConsoleVariable<int32> SeparationInterval(TEXT("mass.Separation.Interval"), 1, TEXT("Update each unit every N simulation ticks; staggered by entity index."));
 }
 
-UMassUnitMovementProcessor::UMassUnitMovementProcessor() : MovementQuery(*this)
+UMassUnitMovementProcessor::UMassUnitMovementProcessor() : MovementQuery(*this), AgentQuery(*this)
 {
 	bAutoRegisterWithProcessingPhases = true;
 	bRequiresGameThreadExecution = true;
@@ -46,6 +47,11 @@ void UMassUnitMovementProcessor::ConfigureQueries(const TSharedRef<FMassEntityMa
 	MovementQuery.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite);
 	MovementQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite);
 	MovementQuery.AddTagRequirement<FMassCustomMovementTag>(EMassFragmentPresence::All);
+	AgentQuery.AddRequirement<FMassStateFragment>(EMassFragmentAccess::ReadOnly);
+	AgentQuery.AddRequirement<FMassUnitMovementFragment>(EMassFragmentAccess::ReadWrite);
+	AgentQuery.AddRequirement<FMassUnitMovementShapeFragment>(EMassFragmentAccess::ReadOnly);
+	AgentQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
+	AgentQuery.AddTagRequirement<FMassOwnerDrivenAgentTag>(EMassFragmentPresence::All);
 }
 
 void UMassUnitMovementProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)
@@ -83,6 +89,24 @@ void UMassUnitMovementProcessor::Execute(FMassEntityManager& EntityManager, FMas
 				Samples.Add(Sample);
 			}
 		});
+		AgentQuery.ForEachEntityChunk(Context, [&Samples](FMassExecutionContext& Chunk)
+		{
+			const auto Movements = Chunk.GetFragmentView<FMassUnitMovementFragment>();
+			const auto States = Chunk.GetFragmentView<FMassStateFragment>();
+			const auto Transforms = Chunk.GetFragmentView<FTransformFragment>();
+			const auto Shapes = Chunk.GetFragmentView<FMassUnitMovementShapeFragment>();
+			for (auto It = Chunk.CreateEntityIterator(); It; ++It)
+			{
+				const auto& Settings = Movements[It].Separation;
+				if (!Settings.bEnabled || Settings.bSuppressed || EnumHasAnyFlags(States[It].StateFlags, EMassStateFlags::Dying | EMassStateFlags::Dead)) continue;
+				FMassSeparationSample Sample;
+				Sample.Entity = Chunk.GetEntity(It);
+				Sample.Center = Transforms[It].GetTransform().GetLocation()
+					+ Transforms[It].GetTransform().GetRotation().RotateVector(Shapes[It].Shape.LocalOffset);
+				Sample.Settings = Settings;
+				Samples.Add(Sample);
+			}
+		});
 		Grid.Build(MoveTemp(Samples));
 	}
 	const int32 Interval = FMath::Clamp(SeparationInterval.GetValueOnGameThread(), 1, 16);
@@ -101,6 +125,21 @@ void UMassUnitMovementProcessor::Execute(FMassEntityManager& EntityManager, FMas
 				Corrections[I] = Grid.Solve(I, Tick, Candidates, Neighbors);
 		});
 	}
+	AgentQuery.ForEachEntityChunk(Context, [Tick, Dt, Interval, &SampleIndices, &Corrections](FMassExecutionContext& Chunk)
+	{
+		auto Movements = Chunk.GetMutableFragmentView<FMassUnitMovementFragment>();
+		for (auto It = Chunk.CreateEntityIterator(); It; ++It)
+		{
+			auto& Movement = Movements[It];
+			if (const int32* Index = SampleIndices.Find(Chunk.GetEntity(It)))
+			{
+				if ((static_cast<uint32>(Chunk.GetEntity(It).Index) + Tick) % Interval == 0)
+					Movement.SeparationVelocity = Corrections[*Index];
+				else Movement.SeparationVelocity *= FMath::Exp(-6.f * Dt);
+			}
+			else Movement.SeparationVelocity = FVector::ZeroVector;
+		}
+	});
 	MovementQuery.ForEachEntityChunk(Context, [World, Forced, Tick, Dt, Interval, &SampleIndices, &Corrections](FMassExecutionContext& Chunk)
 	{
 		const TConstArrayView<FMassStateFragment> States = Chunk.GetFragmentView<FMassStateFragment>();

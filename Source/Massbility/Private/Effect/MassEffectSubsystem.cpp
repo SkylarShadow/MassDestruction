@@ -3,6 +3,7 @@
 // Effect 子系统管理效果模板、运行时实例、生命周期和效果 Tag。
 
 #include "Effect/MassEffectSubsystem.h"
+#include "Agent/MassUnitAgentFragments.h"
 
 #include "Attributes/MassAttributeAccess.h"
 #include "Combat/MassCombatFragments.h"
@@ -15,6 +16,7 @@
 #include "MassCommandBuffer.h"
 #include "MassEntityManager.h"
 #include "MassEntitySubsystem.h"
+#include "MassEntityView.h"
 #include "MassExecutionContext.h"
 #include "Mass.h"
 
@@ -769,6 +771,19 @@ bool UMassEffectSubsystem::ApplyEvaluation(const FMassCompiledEffect& Effect, EM
         FMassExecutionResult Result;
         if (!Binding.Strategy || !Binding.Strategy->Execute(Input, Result)
             || !Result.Commit(*MassSubsystem, *Layout, NewVitals, NewAttributes)) return false;
+    }
+    if (UWorld* World = GetWorld())
+    {
+        if (UMassEntitySubsystem* Entities = World->GetSubsystem<UMassEntitySubsystem>())
+        {
+            FMassEntityManager& EntityManager = Entities->GetMutableEntityManager();
+            if (EntityManager.IsEntityValid(Target)
+                && FMassEntityView(EntityManager, Target).HasTag<FMassAgentHealthDisabledTag>())
+            {
+                NewVitals.Health = Vitals.Health;
+                NewVitals.MaxHealth = Vitals.MaxHealth;
+            }
+        }
     }
     Vitals = NewVitals;
     Attributes = NewAttributes;

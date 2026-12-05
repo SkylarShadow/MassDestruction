@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Templates/SubclassOf.h"
 #include "Core/MassTypes.h"
 #include "GameplayTagContainer.h"
 #include "Mass/EntityHandle.h"

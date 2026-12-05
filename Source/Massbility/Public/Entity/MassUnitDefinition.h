@@ -21,10 +21,10 @@ struct FMassAttributeInitialValue
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Massbility|Attributes")
 	FGameplayTag AttributeTag;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Massbility|Attributes")
 	float Value = 0.0f;
 };
 
