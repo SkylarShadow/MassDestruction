@@ -3,11 +3,38 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/EngineTypes.h"
 #include "Mass/EntityHandle.h"
 
 #include "MassSpawnTypes.generated.h"
 
 class UMassUnitDefinition;
+struct FMassSpawnResult;
+
+UENUM(BlueprintType)
+enum class EMassSpawnMode : uint8
+{
+	AlwaysSpawn,
+	ProjectToGround,
+	DontSpawnIfColliding,
+};
+
+USTRUCT(BlueprintType)
+struct MASSBILITY_API FMassSpawnPlacementOptions
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
+	EMassSpawnMode Mode = EMassSpawnMode::AlwaysSpawn;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn")
+	TEnumAsByte<ECollisionChannel> TraceChannel = ECC_WorldStatic;
+	/** Relative to the requested shape center, not its bottom. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn", meta = (ClampMin = "0", Units = "cm"))
+	float TraceStartHeight = 200.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn", meta = (ClampMin = "0", Units = "cm"))
+	float TraceDepth = 1000.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spawn", meta = (ClampMin = "0", Units = "cm"))
+	float GroundClearance = 2.0f;
+};
 
 /** 生成请求未被接受或执行失败的原因。 */
 UENUM()
@@ -18,6 +45,9 @@ enum class EMassSpawnFailure : uint8
 	InvalidRequest,
 	Capacity,
 	CreateFailed,
+	NoGround,
+	Blocked,
+	InvalidOptions,
 	MAX UMETA(Hidden),
 };
 
@@ -36,6 +66,11 @@ struct MASSBILITY_API FMassSpawnRequest
 
 	/** 新实体的初始世界变换。 */
 	FTransform Transform = FTransform::Identity;
+	FMassSpawnPlacementOptions Placement;
+	bool bGrantAbilities = true;
+	/** Optional owner used for cancellation. Completion runs on the game thread after the batch. */
+	TWeakObjectPtr<UObject> RequestOwner;
+	TFunction<void(const FMassSpawnResult&)> OnCompleted;
 
 	/** INDEX_NONE 表示使用 UnitDefinition 的默认阵营；否则覆盖初始 TeamId。 */
 	int16 TeamIdOverride = INDEX_NONE;
@@ -57,6 +92,8 @@ struct MASSBILITY_API FMassSpawnResult
 	FMassEntityHandle Entity;
 	EMassSpawnFailure Failure = EMassSpawnFailure::None;
 	uint32 SimulationTick = 0;
+	/** Requested transform on failure; actual initial transform on success. */
+	FTransform Transform = FTransform::Identity;
 
 	bool Succeeded() const
 	{

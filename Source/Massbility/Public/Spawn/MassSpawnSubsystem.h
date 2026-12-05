@@ -29,6 +29,9 @@ public:
 	bool QueueSpawn(const FMassSpawnRequest& Request);
 	/** Game-thread only。批次要么整体入队，要么整体拒绝，避免半批次语义。 */
 	bool QueueSpawns(TConstArrayView<FMassSpawnRequest> Requests);
+	/** Removes unprocessed requests only; does not destroy already created units. */
+	void CancelRequestsForOwner(const UObject* Owner);
+	int32 GetAvailableRequestCapacity() const { return MaxPendingRequests - GetPendingRequestCount(); }
 
 	/** 本 Tick 的结果快照会在下一次 Spawn Processor 执行前清空。 */
 	const TArray<FMassSpawnResult>& GetCompletedResults() const { return CompletedResults; }

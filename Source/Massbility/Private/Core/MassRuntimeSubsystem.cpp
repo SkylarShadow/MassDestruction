@@ -100,6 +100,12 @@ FMassEntityHandle UMassRuntimeSubsystem::CreateUnit(const UMassUnitDefinition& U
 	return FMassEntityFactory::Create(*this, UnitDefinition, Transform, TeamIdOverride);
 }
 
+FMassEntityHandle UMassRuntimeSubsystem::CreateUnit(const UMassUnitDefinition& UnitDefinition,
+	const FTransform& Transform, const int16 TeamIdOverride, const bool bGrantAbilities)
+{
+	return FMassEntityFactory::Create(*this, UnitDefinition, Transform, TeamIdOverride, bGrantAbilities);
+}
+
 FMassEntityHandle UMassRuntimeSubsystem::CreateUnitWithoutAbilities(
 	const UMassUnitDefinition& UnitDefinition, const FTransform& Transform)
 {

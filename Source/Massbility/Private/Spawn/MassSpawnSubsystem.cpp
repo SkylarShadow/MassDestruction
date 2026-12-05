@@ -8,6 +8,64 @@
 #include "Core/MassRuntimeSubsystem.h"
 #include "Engine/Engine.h"
 #include "Entity/MassUnitDefinition.h"
+#include "Shape/MassUnitShapeTrait.h"
+#include "Engine/World.h"
+
+namespace
+{
+	EMassSpawnFailure ResolvePlacement(UWorld& World, const FMassSpawnRequest& Request, FTransform& OutTransform)
+	{
+		OutTransform = Request.Transform;
+		const auto& Options = Request.Placement;
+		if (Options.Mode == EMassSpawnMode::AlwaysSpawn) return EMassSpawnFailure::None;
+		if (Options.Mode != EMassSpawnMode::ProjectToGround && Options.Mode != EMassSpawnMode::DontSpawnIfColliding)
+			return EMassSpawnFailure::InvalidOptions;
+		if (Options.TraceChannel.GetValue() >= ECC_MAX || !Request.Transform.GetRotation().IsNormalized())
+			return EMassSpawnFailure::InvalidOptions;
+		const FMassUnitShapeData Shape = Request.UnitDefinition->GetMovementShape()
+			? Request.UnitDefinition->GetMovementShape()->CompileShape() : FMassUnitShapeData{};
+		if (Shape.LocalOffset.ContainsNaN() || !FMath::IsFinite(Shape.Radius) || !FMath::IsFinite(Shape.HalfHeight))
+			return EMassSpawnFailure::InvalidOptions;
+		const FVector Offset = Request.Transform.GetRotation().RotateVector(Shape.LocalOffset);
+		const FVector Center = Request.Transform.GetLocation() + Offset;
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(MassSpawnPlacement), false);
+		if (Options.Mode == EMassSpawnMode::DontSpawnIfColliding)
+		{
+			if (Shape.Kind != EMassUnitShapeKind::Capsule) return EMassSpawnFailure::InvalidOptions;
+			return World.OverlapBlockingTestByChannel(Center, Request.Transform.GetRotation(),
+				Options.TraceChannel, FCollisionShape::MakeCapsule(Shape.Radius, Shape.HalfHeight), Query)
+				? EMassSpawnFailure::Blocked : EMassSpawnFailure::None;
+		}
+		if (!FMath::IsFinite(Options.TraceStartHeight) || Options.TraceStartHeight < 0.f
+			|| !FMath::IsFinite(Options.TraceDepth) || Options.TraceDepth <= 0.f
+			|| !FMath::IsFinite(Options.GroundClearance) || Options.GroundClearance < 0.f)
+			return EMassSpawnFailure::InvalidOptions;
+		if (Shape.Kind == EMassUnitShapeKind::Capsule
+			&& FMath::Abs(Request.Transform.GetRotation().GetAxisZ().Z) < 0.9999f)
+			return EMassSpawnFailure::InvalidOptions;
+		FHitResult Hit;
+		if (!World.LineTraceSingleByChannel(Hit, Center + FVector(0, 0, Options.TraceStartHeight),
+			Center - FVector(0, 0, Options.TraceDepth), Options.TraceChannel, Query)
+			|| !Hit.bBlockingHit || Hit.bStartPenetrating || Hit.ImpactNormal.Z <= UE_SMALL_NUMBER)
+			return EMassSpawnFailure::NoGround;
+		FVector Location = Request.Transform.GetLocation();
+		Location.Z = Hit.ImpactPoint.Z + Shape.GroundOffset() - Offset.Z + Options.GroundClearance;
+		OutTransform.SetLocation(Location);
+		return EMassSpawnFailure::None;
+	}
+}
+
+void UMassSpawnSubsystem::CancelRequestsForOwner(const UObject* Owner)
+{
+	check(IsInGameThread());
+	if (!Owner) return;
+	CompactConsumedRequests();
+	for (int32 Index = PendingRequests.Num() - 1; Index >= PendingRequestHead; --Index)
+	{
+		if (PendingRequests[Index].RequestOwner.Get() == Owner)
+			PendingRequests.RemoveAt(Index, 1, EAllowShrinking::No);
+	}
+}
 
 // 初始化生成依赖和请求队列容量。
 void UMassSpawnSubsystem::Initialize(FSubsystemCollectionBase& Collection)
@@ -115,23 +173,34 @@ void UMassSpawnSubsystem::FlushRequests(const uint32 CurrentTick)
 		++RequestsToProcess;
 	}
 	CompletedResults.Reserve(RequestsToProcess);
+	TArray<TFunction<void(const FMassSpawnResult&)>> Completions;
+	Completions.Reserve(RequestsToProcess);
 	for (int32 Index = 0; Index < RequestsToProcess; ++Index)
 	{
 		const FMassSpawnRequest& Request = PendingRequests[PendingRequestHead++];
+		Completions.Add(Request.OnCompleted);
 		FMassSpawnResult& Result = CompletedResults.AddDefaulted_GetRef();
 		Result.RequestId = Request.RequestId;
 		Result.SimulationTick = CurrentTick;
-		if (!Request.UnitDefinition)
+		Result.Transform = Request.Transform;
+		if (!Request.UnitDefinition || Request.RequestOwner.IsStale())
 		{
 			Result.Failure = EMassSpawnFailure::InvalidRequest;
 			RecordFailure(Result.Failure);
 			continue;
 		}
 
-		Result.Entity = MassSubsystem->CreateUnit(*Request.UnitDefinition, Request.Transform,
-			Request.TeamIdOverride);
+		Result.Failure = ResolvePlacement(*GetWorld(), Request, Result.Transform);
+		if (Result.Failure != EMassSpawnFailure::None)
+		{
+			RecordFailure(Result.Failure);
+			continue;
+		}
+		Result.Entity = MassSubsystem->CreateUnit(*Request.UnitDefinition, Result.Transform,
+			Request.TeamIdOverride, Request.bGrantAbilities);
 		if (!Result.Entity.IsSet())
 		{
+			Result.Transform = Request.Transform;
 			Result.Failure = EMassSpawnFailure::CreateFailed;
 			RecordFailure(Result.Failure);
 			continue;
@@ -142,6 +211,10 @@ void UMassSpawnSubsystem::FlushRequests(const uint32 CurrentTick)
 	const int32 DeferredCount = GetPendingRequestCount();
 	Stats.RequestsDeferred += static_cast<uint64>(DeferredCount);
 	CompactConsumedRequests();
+	// Invoke after queue mutation; callbacks may enqueue or cancel requests safely.
+	const TArray<FMassSpawnResult> Results = CompletedResults;
+	for (int32 Index = 0; Index < Completions.Num(); ++Index)
+		if (Completions[Index]) Completions[Index](Results[Index]);
 }
 
 // 累加指定生成失败原因的统计数量。
