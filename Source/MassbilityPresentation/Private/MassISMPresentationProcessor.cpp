@@ -1,4 +1,5 @@
 #include "MassISMPresentationProcessor.h"
+#include "Agent/MassUnitAgentFragments.h"
 
 #include "MassISMPresentationSubsystem.h"
 #include "MassISMVisualTrait.h"
@@ -30,6 +31,7 @@ void UMassISMPresentationProcessor::ConfigureQueries(const TSharedRef<FMassEntit
 {
     VisualQuery.AddRequirement<FMassUnitFragment>(EMassFragmentAccess::ReadOnly);
     VisualQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
+	VisualQuery.AddTagRequirement<FMassActorPresentationTag>(EMassFragmentPresence::None);
 }
 
 void UMassISMPresentationProcessor::Execute(FMassEntityManager& EntityManager, FMassExecutionContext& Context)

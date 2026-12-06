@@ -20,6 +20,8 @@ struct MASSBILITY_API FMassUnitMovementFragment : public FMassFragment
 	float BrakingDeceleration = 4200.0f;
 	float GroundTraceDepth = 100.0f;
 	TEnumAsByte<ECollisionChannel> WorldCollisionChannel = ECC_WorldStatic;
+	/** Set only for a Definition-backed Actor agent; world sweeps must not hit its own Actor. */
+	TWeakObjectPtr<AActor> OwnerActor;
 };
 
 USTRUCT()

@@ -22,6 +22,7 @@ protected:
 
 private:
 	FMassEntityQuery MovementQuery;
+	FMassEntityQuery AgentQuery;
 	uint32 LastProcessedTick = MAX_uint32;
 };
 
