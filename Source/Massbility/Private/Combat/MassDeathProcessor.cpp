@@ -93,4 +93,5 @@ void UMassDeathProcessor::Execute(FMassEntityManager& EntityManager, FMassExecut
 			}
 		}
 	});
+	CombatSubsystem->DispatchHealthEvents();
 }
