@@ -6,6 +6,13 @@
 UENUM()
 enum class EMassAIMoveMode : uint8 { None, Direction, Location, Target, AwayFromTarget };
 
+UENUM(BlueprintType)
+enum class EMassNavigationFailure : uint8
+{
+	None, InvalidConfiguration, InvalidTarget, NoNavigationData, ProjectionFailed,
+	Unreachable, UnsupportedLink, QueryTimeout, Stuck, Cancelled
+};
+
 USTRUCT()
 struct MASSBILITYAI_API FMassMoveIntentFragment : public FMassFragment
 {
@@ -19,6 +26,8 @@ struct MASSBILITYAI_API FMassMoveIntentFragment : public FMassFragment
 	bool bFailed = false;
 	bool bUse2DDistance = true;
 	uint32 OwnerSerial = 0;
+	bool bUseNavigation = false;
+	EMassNavigationFailure NavigationFailure = EMassNavigationFailure::None;
 };
 
 USTRUCT()

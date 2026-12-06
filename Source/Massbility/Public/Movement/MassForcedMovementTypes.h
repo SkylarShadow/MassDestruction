@@ -89,6 +89,7 @@ enum class EMassForcedMovementFailure : uint8
 	UnsupportedBlend,
 	UnsupportedCollision,
 	Capacity,
+	OwnerDrivenTargetUnsupported,
 	Count UMETA(Hidden),
 };
 

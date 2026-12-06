@@ -16,6 +16,8 @@ struct MASSBILITY_API FMassUnitMovementFragment : public FMassFragment
 	FVector SeparationVelocity = FVector::ZeroVector;
 	FVector DesiredVelocity = FVector::ZeroVector;
 	FVector DesiredDelta = FVector::ZeroVector;
+	/** Includes the last forced step, even when its active state was cleared during movement. */
+	bool bForcedThisTick = false;
 	float Acceleration = 3200.0f;
 	float BrakingDeceleration = 4200.0f;
 	float GroundTraceDepth = 100.0f;

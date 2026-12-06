@@ -78,9 +78,9 @@ void UMassCombatSubsystem::BeginDeathEventTick(const uint32 CurrentTick)
 
 void UMassCombatSubsystem::RecordAppliedDamage(const FMassEntityHandle Target, FMassCombatFragment& Combat,
 	const FMassEntityHandle Source, const FMassEffectId EffectId, const float AppliedDamage,
-	const bool bTargetHasNoHealth, const uint32 CurrentTick, const float CurrentHealth, const float MaxHealth)
+	const bool bTargetHasNoHealth, const uint32 CurrentTick, const float CurrentHealth, const float MaxHealth, const float PreviousMaxHealth)
 {
-	if (AppliedDamage == 0.0f)
+	if (AppliedDamage == 0.0f && (PreviousMaxHealth < 0.0f || PreviousMaxHealth == MaxHealth))
 	{
 		return;
 	}
@@ -105,6 +105,22 @@ void UMassCombatSubsystem::RecordAppliedDamage(const FMassEntityHandle Target, F
 	{
 		PendingDeathCandidates.Add(Target);
 	}
+}
+
+void UMassCombatSubsystem::RecordOwnerVitals(const FMassEntityHandle Target, const float PreviousHealth,
+	const float PreviousMaxHealth, const float CurrentHealth, const float MaxHealth)
+{
+	if (PreviousHealth != CurrentHealth || PreviousMaxHealth != MaxHealth)
+	{
+		FMassHealthEvent Event;
+		Event.EntityIndex = Target.Index;
+		Event.EntitySerial = Target.SerialNumber;
+		Event.PreviousHealth = PreviousHealth;
+		Event.CurrentHealth = CurrentHealth;
+		Event.MaxHealth = MaxHealth;
+		PendingHealthChanges.Add(Event);
+	}
+	if (CurrentHealth <= 0.0f) PendingDeathCandidates.AddUnique(Target);
 }
 
 void UMassCombatSubsystem::DispatchHealthEvents()

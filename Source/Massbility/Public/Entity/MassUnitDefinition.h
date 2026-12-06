@@ -15,6 +15,7 @@ class UMassUnitBehaviorTrait;
 class UMassUnitMovementTrait;
 class UMassUnitShapeTrait;
 class UMassUnitSeparationTrait;
+class UMassUnitNavigationTrait;
 
 USTRUCT(BlueprintType)
 struct FMassAttributeInitialValue
@@ -45,6 +46,7 @@ public:
 	float GetDeadDuration() const { return DeadDuration; }
 	const UMassUnitMovementTrait* GetMovementTrait() const { return MovementTrait; }
 	const UMassUnitSeparationTrait* GetSeparationTrait() const { return SeparationTrait; }
+	const UMassUnitNavigationTrait* GetNavigationTrait() const { return NavigationTrait; }
 	const UMassUnitVisualTrait* GetVisualTrait() const { return VisualTrait; }
 	const UMassUnitShapeTrait* GetMovementShape() const { return MovementShape; }
 	const UMassUnitShapeTrait* GetHitShape() const { return HitShape; }
@@ -90,6 +92,10 @@ private:
     
 	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitMovementTrait> MovementTrait;
+
+	/** Configuration only; a Navigate To task starts a navigation request. */
+	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Navigation", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMassUnitNavigationTrait> NavigationTrait;
 
 	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitSeparationTrait> SeparationTrait;

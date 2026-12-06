@@ -34,6 +34,7 @@ Role Tag 仅作映射键，不额外占用 Runtime Tag bit。绑定必须在当�
 | --- | --- |
 | Massbility Wait / Idle | Duration < 0 无限等待，0 立即完成；默认停止移动 |
 | Massbility Move | Direction、Location、Target、AwayFromTarget、None（停止） |
+| Massbility Navigate To | 地面 MassDriven 的 NavMesh 寻路；Location 或 Target；需要 NavigationTrait |
 | Massbility Acquire Target | 请求刷新并等待有效目标，需要开启自动感知 |
 | Massbility Clear Target | 清空当前目标；若自动感知开启，之后仍会重新索敌 |
 | Massbility Activate Ability | 按 AbilityRole 请求技能，等待完整结果；默认停止移动 |
@@ -85,7 +86,7 @@ Direction 一直运行；Location/Target 到达后成功，AwayFromTarget 达到
 
 StateTree 的初版 Schema 仅开放 Massbility 任务/条件，避免引擎导航任务隐式依赖尚未配置的 Fragment。自定义任务可派生 FMassbilityTaskBase，但必须同步维护 Processor 的访问依赖；不得在任务中直接修改实体组成。
 
-当前移动是方向/目标驱动加已有碰撞处理，未实现导航寻路、拥挤避让和卡住超时。暂停/击退遵循已有移动系统，行为不自行取消强制位移。没有新增 UBehaviorTree/UBTTask 兼容层。
+Move 保持直线移动；Navigate To 使用有预算的异步 NavMesh 查询、路径跟随、目标重寻路与卡住超时，详见 `MassUnitNavigation.md`。Separation 继续处理近距离挤压；RVO2 尚未接入。暂停/击退遵循已有移动系统，行为不自行取消强制位移。没有新增 UBehaviorTree/UBTTask 兼容层。
 
 ## 验证
 

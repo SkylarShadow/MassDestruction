@@ -30,6 +30,18 @@ and `Disabled` leave that loadout off; an owner using GAS continues to execute
 its own abilities. The component does not automatically bind GAS attributes or
 activate GAS abilities.
 
+Agent creation skips the Definition's AI behavior validation and initialization;
+the Actor supplies its own decisions even when reusing an AI unit Definition.
+Owner-driven and disabled movement reject Mass forced-movement requests with
+`OwnerDrivenTargetUnsupported`; apply knockback through the owner's movement
+system, or use `MassDriven` to let Mass execute it.
+
+Owner health synchronization emits batch health events and enters the normal
+death lifecycle at zero health, without generating a Mass hit. Confirmed death
+is not reversed by a later owner health update. Mass health events reach the
+component before automatic entity removal, including zero-duration lifecycles.
+The Actor itself remains owned by gameplay code; handle death/despawn there.
+
 The owner retains its physical collision settings. Mass movement queries for
 the agent ignore its own Actor. To avoid *other* Mass units hitting an Actor's
 capsule through the world sweep, use a dedicated Mass world query channel in

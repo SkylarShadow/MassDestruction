@@ -70,6 +70,14 @@ struct MASSBILITYAI_API FMassAIMoveTask : public FMassbilityTaskBase
 	virtual void ExitState(FStateTreeExecutionContext&, const FStateTreeTransitionResult&) const override;
 };
 
+/** Ground MassDriven navigation. Location and Target are the supported modes. */
+USTRUCT(meta = (DisplayName = "Massbility Navigate To"))
+struct MASSBILITYAI_API FMassAINavigateTask : public FMassAIMoveTask
+{
+	GENERATED_BODY()
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext&, const FStateTreeTransitionResult&) const override;
+};
+
 USTRUCT()
 struct FMassAIAbilityInstanceData
 {

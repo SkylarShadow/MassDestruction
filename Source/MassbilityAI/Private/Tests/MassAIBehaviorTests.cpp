@@ -97,6 +97,14 @@ bool FMassAIBehaviorLifecycleTest::RunTest(const FString&)
 	SetObject(MovingDefinition, TEXT("BehaviorTrait"), Moving);
 	FString Error;
 	TestFalse(TEXT("Moving tree rejects missing movement capability"), Moving->Validate(*Runtime, *MovingDefinition, false, Error));
+	const auto Agent = Runtime->CreateUnit(*MovingDefinition, FTransform::Identity, INDEX_NONE, false, false);
+	TestTrue(TEXT("Actor agent skips unused AI validation and initialization"), Manager.IsEntityValid(Agent));
+	if (Manager.IsEntityValid(Agent))
+	{
+		TestFalse(TEXT("Actor agent has no AI tag"), FMassEntityView(Manager, Agent).HasTag<FMassAIControlledTag>());
+		TestNull(TEXT("Actor agent allocates no AI state"), Manager.GetFragmentDataPtr<FMassAIBehaviorFragment>(Agent));
+		Runtime->DestroyUnit(Agent);
+	}
 	SetObject(MovingDefinition, TEXT("MovementTrait"), NewObject<UMassUnitFloatingMovementTrait>(MovingDefinition));
 	const auto C = Runtime->CreateUnitWithoutAbilities(*MovingDefinition, FTransform::Identity);
 	if (!TestTrue(TEXT("Movement-only unit spawns"), C.IsSet())) return false;

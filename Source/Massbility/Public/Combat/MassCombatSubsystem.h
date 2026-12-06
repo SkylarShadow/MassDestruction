@@ -42,10 +42,14 @@ public:
 	/** Called by compiled effect execution after Health was reduced. */
 	void RecordAppliedDamage(FMassEntityHandle Target, FMassCombatFragment& Combat,
 		FMassEntityHandle Source, FMassEffectId EffectId, float AppliedDamage,
-		bool bTargetHasNoHealth, uint32 CurrentTick, float CurrentHealth, float MaxHealth);
+		bool bTargetHasNoHealth, uint32 CurrentTick, float CurrentHealth, float MaxHealth, float PreviousMaxHealth = -1.0f);
 	void DispatchHealthEvents();
+	/** Owner vitals participate in health events and death, without inventing a Mass hit/source. */
+	void RecordOwnerVitals(FMassEntityHandle Target, float PreviousHealth, float PreviousMaxHealth,
+		float CurrentHealth, float MaxHealth);
 
 private:
+	friend class FMassAgentLifecycleIntegrationTest;
 	friend class UMassDeathProcessor;
 
 	void BeginDeathEventTick(uint32 CurrentTick);

@@ -23,6 +23,9 @@ void UMassAIBehaviorProcessor::ConfigureQueries(const TSharedRef<FMassEntityMana
 {
 	Query.AddRequirement<FMassAIBehaviorFragment>(EMassFragmentAccess::ReadWrite);
 	Query.AddRequirement<FMassMoveIntentFragment>(EMassFragmentAccess::ReadWrite);
+	Query.AddRequirement<FMassDesiredMovementFragment>(EMassFragmentAccess::ReadWrite);
+	Query.AddRequirement<FMassUnitMovementFragment>(EMassFragmentAccess::ReadWrite);
+	Query.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite);
 	Query.AddRequirement<FMassTargetFragment>(EMassFragmentAccess::ReadWrite);
 	Query.AddRequirement<FMassAbilityFragment>(EMassFragmentAccess::ReadWrite);
 	Query.AddRequirement<FMassStateFragment>(EMassFragmentAccess::ReadOnly);
@@ -165,8 +168,9 @@ void UMassAIMoveIntentProcessor::Execute(FMassEntityManager& Manager, FMassExecu
 		const auto Transforms = Chunk.GetFragmentView<FTransformFragment>();
 		for (FMassExecutionContext::FEntityIterator It = Chunk.CreateEntityIterator(); It; ++It)
 		{
-			Inputs[It].DesiredVelocity = FVector::ZeroVector;
 			auto& Move = Moves[It];
+			if (Move.bUseNavigation) continue;
+			Inputs[It].DesiredVelocity = FVector::ZeroVector;
 			if (Move.Mode == EMassAIMoveMode::None || EnumHasAnyFlags(Flags[It].StateFlags, EMassStateFlags::Dying | EMassStateFlags::Dead)) continue;
 			FVector Destination = Move.Destination;
 			if (Move.Mode == EMassAIMoveMode::Target || Move.Mode == EMassAIMoveMode::AwayFromTarget)
@@ -203,6 +207,10 @@ UMassAIBehaviorDestructor::UMassAIBehaviorDestructor() : Query(*this)
 void UMassAIBehaviorDestructor::ConfigureQueries(const TSharedRef<FMassEntityManager>&)
 {
 	Query.AddRequirement<FMassAIBehaviorFragment>(EMassFragmentAccess::ReadWrite);
+	Query.AddRequirement<FMassMoveIntentFragment>(EMassFragmentAccess::ReadWrite);
+	Query.AddRequirement<FMassDesiredMovementFragment>(EMassFragmentAccess::ReadWrite);
+	Query.AddRequirement<FMassUnitMovementFragment>(EMassFragmentAccess::ReadWrite);
+	Query.AddRequirement<FMassVelocityFragment>(EMassFragmentAccess::ReadWrite);
 	Query.AddSubsystemRequirement<UMassSignalSubsystem>(EMassFragmentAccess::ReadWrite);
 	Query.AddSubsystemRequirement<UMassStateTreeSubsystem>(EMassFragmentAccess::ReadWrite);
 }
@@ -226,6 +234,7 @@ void UMassAIBehaviorDestructor::Execute(FMassEntityManager&, FMassExecutionConte
 				Tree.Stop();
 			}
 			if (State.InstanceHandle.IsValid()) Pool.FreeInstanceData(State.InstanceHandle);
+			if (auto* Nav = Context.GetWorld()->GetSubsystem<UMassbilityNavigationSubsystem>()) Nav->Cancel(Chunk.GetEntity(It));
 			State.InstanceHandle = {};
 		}
 	});

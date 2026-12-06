@@ -3,6 +3,8 @@
 // Forced Movement 子系统负责请求排队、适配器路由和失败统计。
 
 #include "Movement/MassForcedMovementSubsystem.h"
+#include "Agent/MassUnitAgentFragments.h"
+#include "MassEntityView.h"
 
 #include "Core/MassRuntimeSettings.h"
 #include "Core/MassRuntimeSubsystem.h"
@@ -159,6 +161,10 @@ EMassForcedMovementFailure UMassForcedMovementSubsystem::ApplyRequest(
 	if (EntityManager.GetFragmentDataPtr<FMassExternalTargetFragment>(Request.Target))
 	{
 		return EMassForcedMovementFailure::ExternalTargetUnsupported;
+	}
+	if (FMassEntityView(EntityManager, Request.Target).HasTag<FMassOwnerDrivenAgentTag>())
+	{
+		return EMassForcedMovementFailure::OwnerDrivenTargetUnsupported;
 	}
 	FMassForcedMovementFragment* Movement =
 		EntityManager.GetFragmentDataPtr<FMassForcedMovementFragment>(Request.Target);

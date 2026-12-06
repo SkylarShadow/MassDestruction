@@ -38,6 +38,7 @@ public:
 
 private:
 	friend class UMassUnitMovementProcessor;
+	friend class FMassAgentLifecycleIntegrationTest;
 
 	void FlushRequests(FMassEntityManager& EntityManager, FMassExecutionContext& Context, uint32 CurrentTick);
 	EMassForcedMovementFailure ApplyRequest(FMassEntityManager& EntityManager,

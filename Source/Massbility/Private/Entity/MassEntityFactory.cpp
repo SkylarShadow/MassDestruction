@@ -26,7 +26,7 @@
 //根据一个 UMassUnitDefinition，创建并初始化一个完整的 Mass Entity
 FMassEntityHandle FMassEntityFactory::Create(UMassRuntimeSubsystem& Subsystem,
 	const UMassUnitDefinition& UnitDefinition, const FTransform& Transform, const int16 TeamIdOverride,
-	const bool bGrantAbilities)
+	const bool bGrantAbilities, const bool bInitializeBehavior)
 {
 	if (!Subsystem.bSettingsValid)
 	{
@@ -58,7 +58,7 @@ FMassEntityHandle FMassEntityFactory::Create(UMassRuntimeSubsystem& Subsystem,
 	}
 
 	FMassEntityManager& EntityManager = Subsystem.EntitySubsystem->GetMutableEntityManager();
-	const UMassUnitBehaviorTrait* Behavior = UnitDefinition.GetBehaviorTrait();
+	const UMassUnitBehaviorTrait* Behavior = bInitializeBehavior ? UnitDefinition.GetBehaviorTrait() : nullptr;
 	FString BehaviorError;
 	if (Behavior && !Behavior->Validate(Subsystem, UnitDefinition, bGrantAbilities, BehaviorError))
 	{

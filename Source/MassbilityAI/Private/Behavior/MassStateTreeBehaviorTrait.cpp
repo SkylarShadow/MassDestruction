@@ -12,6 +12,8 @@
 #include "MassEntityView.h"
 #include "StateTree.h"
 #include "Engine/World.h"
+#include "Navigation/MassbilityNavMeshNavigationTrait.h"
+#include "Movement/MassUnitMovementTrait.h"
 
 bool UMassStateTreeBehaviorTrait::Validate(UMassRuntimeSubsystem& Runtime,
 	const UMassUnitDefinition& Definition, bool bGrantAbilities, FString& Error) const
@@ -36,6 +38,15 @@ bool UMassStateTreeBehaviorTrait::Validate(UMassRuntimeSubsystem& Runtime,
 	{
 		const FConstStructView Node = Tree->GetNode(Index);
 		FGameplayTag Role;
+		if (const auto* Navigate = Node.GetPtr<FMassAINavigateTask>())
+		{
+			const auto* Nav = Cast<UMassbilityNavMeshNavigationTrait>(Definition.GetNavigationTrait());
+			if (!Definition.GetMovementTrait() || !Definition.GetMovementTrait()->IsA<UMassUnitGroundMovementTrait>() || !Nav)
+			{ Error = TEXT("Navigate To requires Ground Movement and a NavMesh Navigation trait on the unit definition."); return false; }
+			if (Navigate->Mode != EMassAIMoveMode::Location && Navigate->Mode != EMassAIMoveMode::Target)
+			{ Error = TEXT("Navigate To supports Location or Target mode only."); return false; }
+			if (!Nav->Validate(Error)) return false;
+		}
 		if (const auto* Move = Node.GetPtr<FMassAIMoveTask>())
 		{
 			if (!Definition.GetMovementTrait()) { Error = TEXT("Move task requires a MovementTrait."); return false; }

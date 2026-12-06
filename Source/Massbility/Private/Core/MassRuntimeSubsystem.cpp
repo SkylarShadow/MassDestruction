@@ -10,6 +10,7 @@
 #include "Entity/MassUnitDefinition.h"
 #include "Mass.h"
 #include "MassEntityManager.h"
+#include "MassCommandBuffer.h"
 #include "MassEntitySubsystem.h"
 #include "MassMovementFragments.h"
 #include "Mass/EntityFragments.h"
@@ -101,9 +102,9 @@ FMassEntityHandle UMassRuntimeSubsystem::CreateUnit(const UMassUnitDefinition& U
 }
 
 FMassEntityHandle UMassRuntimeSubsystem::CreateUnit(const UMassUnitDefinition& UnitDefinition,
-	const FTransform& Transform, const int16 TeamIdOverride, const bool bGrantAbilities)
+	const FTransform& Transform, const int16 TeamIdOverride, const bool bGrantAbilities, const bool bInitializeBehavior)
 {
-	return FMassEntityFactory::Create(*this, UnitDefinition, Transform, TeamIdOverride, bGrantAbilities);
+	return FMassEntityFactory::Create(*this, UnitDefinition, Transform, TeamIdOverride, bGrantAbilities, bInitializeBehavior);
 }
 
 FMassEntityHandle UMassRuntimeSubsystem::CreateUnitWithoutAbilities(
@@ -123,7 +124,10 @@ bool UMassRuntimeSubsystem::DestroyUnit(const FMassEntityHandle Entity)
 	{
 		return false;
 	}
-	EntityManager.DestroyEntity(Entity);
+	if (EntityManager.IsProcessing())
+		EntityManager.Defer().DestroyEntity(Entity);
+	else
+		EntityManager.DestroyEntity(Entity);
 	return true;
 }
 

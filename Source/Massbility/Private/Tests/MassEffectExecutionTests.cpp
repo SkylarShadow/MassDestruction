@@ -6,6 +6,7 @@
 #include "Effect/MassEffectDefinition.h"
 #include "Effect/MassEffectSubsystem.h"
 #include "Combat/MassCombatSubsystem.h"
+#include "Agent/MassUnitAgentFragments.h"
 #include "Entity/MassFragments.h"
 #include "Engine/World.h"
 #include "MassEntityManager.h"
@@ -178,6 +179,39 @@ bool FMassEffectExecutionTest::RunTest(const FString&)
     FMassAttributeHandle Health{EMassAttributeStorage::Vital, static_cast<uint8>(EMassVitalAttribute::Health)};
     TestTrue(TEXT("Direct attribute writes remain available"), FMassAttributeAccess::Add(*Runtime, *Manager, Entity, Health, 5));
     TestEqual(TEXT("Direct write does not run execution"), EntityVitals.Health, 85.f);
+    Manager->AddTagToEntity(Entity, FMassAgentHealthDisabledTag::StaticStruct());
+    // Adding a tag moves the entity: reacquire all fragment references.
+    auto& DisabledVitals = Manager->GetFragmentDataChecked<FMassVitalFragment>(Entity);
+    Spec.SetSetByCallerMagnitude(UMassDamageExecution::DamageParameterTag(), 10);
+    TestTrue(TEXT("Disabled-health agent still accepts effects"), Effects->QueueEffectSpec(Spec));
+    Effects->FlushPendingRequests(*Manager, Context, 8);
+    TestEqual(TEXT("Disabled health ignores instant execution damage"), DisabledVitals.Health, 85.f);
+
+    FMassCompiledEffect Periodic;
+    Periodic.LayoutId = 1;
+    Periodic.DurationPolicy = EMassEffectDurationPolicy::Infinite;
+    Periodic.ModifierCount = 1;
+    Periodic.Modifiers[0].Attribute = Health;
+    Periodic.Modifiers[0].Timing = EMassModifierTiming::Periodic;
+    Periodic.Modifiers[0].Operation = EMassModifierOp::Add;
+    Periodic.Modifiers[0].Magnitude = -10;
+    const int32 PeriodicVariant = Effects->CompiledVariants.Add(Periodic);
+    auto& DisabledActive = Manager->GetFragmentDataChecked<FMassActiveEffectFragment>(Entity);
+    DisabledActive.ActiveEffectCount = 1;
+    auto& DisabledSlot = DisabledActive.Slots[0];
+    DisabledSlot.EffectId = BasicId;
+    DisabledSlot.VariantId = PeriodicVariant;
+    DisabledSlot.StackCount = 1;
+    DisabledSlot.StackMagnitudeSum = 1;
+    DisabledSlot.PeriodTicks = 1;
+    DisabledSlot.NextPeriodicTick = 9;
+    Effects->TickEntity(Entity, Context, 11,
+        Manager->GetFragmentDataChecked<FMassUnitFragment>(Entity), DisabledVitals,
+        Manager->GetFragmentDataChecked<FMassAttributeFragment>(Entity),
+        Manager->GetFragmentDataChecked<FMassStateFragment>(Entity),
+        Manager->GetFragmentDataChecked<FMassCombatFragment>(Entity), DisabledActive);
+    TestEqual(TEXT("Disabled health ignores modifier-only periodic catch-up"), DisabledVitals.Health, 85.f);
+    TestEqual(TEXT("Disabled periodic schedule still advances"), DisabledSlot.NextPeriodicTick, uint32(12));
     Manager->DestroyEntity(Entity);
     return true;
 }

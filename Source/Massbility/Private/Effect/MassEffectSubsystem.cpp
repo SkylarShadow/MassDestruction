@@ -464,11 +464,12 @@ bool UMassEffectSubsystem::ApplyRequest(FMassEntityManager& EntityManager, FMass
 
 	if (Effect->DurationPolicy == EMassEffectDurationPolicy::Instant)
 	{
+		const float PreviousMaxHealth = Vitals->MaxHealth;
 		const float PreviousHealth = Vitals->Health;
 		const bool bApplied = ApplyEvaluation(*Effect, EMassModifierTiming::Instant, Spec.MagnitudeScale, Spec.MagnitudeScale,
-			SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick);
+			SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick, &EntityManager);
 		CombatSubsystem->RecordAppliedDamage(Spec.Target, *Combat, Spec.Source, Spec.EffectId,
-			PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick, Vitals->Health, Vitals->MaxHealth);
+			PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick, Vitals->Health, Vitals->MaxHealth, PreviousMaxHealth);
 		return bApplied;
 	}
 
@@ -493,11 +494,12 @@ bool UMassEffectSubsystem::ApplyRequest(FMassEntityManager& EntityManager, FMass
 		{
 			return false;
 		}
+		const float PreviousMaxHealth = Vitals->MaxHealth;
 		const float PreviousHealth = Vitals->Health;
 		if (!ApplyEvaluation(*Effect, EMassModifierTiming::Instant, Spec.MagnitudeScale, Spec.MagnitudeScale,
-			SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick)) { return false; }
+			SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick, &EntityManager)) { return false; }
 		CombatSubsystem->RecordAppliedDamage(Spec.Target, *Combat, Spec.Source, Spec.EffectId,
-			PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick, Vitals->Health, Vitals->MaxHealth);
+			PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick, Vitals->Health, Vitals->MaxHealth, PreviousMaxHealth);
 		if (Effect->StackPolicy == EMassEffectStackPolicy::AddStack && ExistingSlot->StackCount < Effect->StackLimit)
 		{
 			ApplyModifiers(*Effect, EMassModifierTiming::Ongoing, Spec.MagnitudeScale, Spec.MagnitudeScale,
@@ -523,11 +525,12 @@ bool UMassEffectSubsystem::ApplyRequest(FMassEntityManager& EntityManager, FMass
 		return false;
 	}
 
+	const float PreviousMaxHealth = Vitals->MaxHealth;
 	const float PreviousHealth = Vitals->Health;
 	if (!ApplyEvaluation(*Effect, EMassModifierTiming::Instant, Spec.MagnitudeScale, Spec.MagnitudeScale,
-		SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick)) { return false; }
+		SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick, &EntityManager)) { return false; }
 	CombatSubsystem->RecordAppliedDamage(Spec.Target, *Combat, Spec.Source, Spec.EffectId,
-		PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick, Vitals->Health, Vitals->MaxHealth);
+		PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick, Vitals->Health, Vitals->MaxHealth, PreviousMaxHealth);
 	ApplyModifiers(*Effect, EMassModifierTiming::Ongoing, Spec.MagnitudeScale, Spec.MagnitudeScale,
 		SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes);
 	EmptySlot->Source = Spec.Source;
@@ -623,14 +626,15 @@ void UMassEffectSubsystem::TickEntity(const FMassEntityHandle Entity, FMassExecu
                 && (Effect.DurationPolicy != EMassEffectDurationPolicy::Duration
                     || !FMassSimulationClock::HasReached(Slot.NextPeriodicTick, Slot.ExpireTick)) && Processed < 64)
             {
+                const float PreviousMaxHealth = Vitals.MaxHealth;
                 const float PreviousHealth = Vitals.Health;
                 const bool bApplied = ApplyEvaluation(Effect, EMassModifierTiming::Periodic, Slot.StackMagnitudeSum, 1.0f,
                     Slot.SetByCallerValueMask, Slot.SetByCallerValueSums, Unit, Vitals, Attributes,
-                    Slot.Source, Entity, Slot.ExecutionContext, Slot.NextPeriodicTick);
+                    Slot.Source, Entity, Slot.ExecutionContext, Slot.NextPeriodicTick, &Context.GetEntityManagerChecked());
                 if (!bApplied)
                     UE_LOG(LogMassbility, Warning, TEXT("Periodic execution failed for Effect %u."), Slot.EffectId.Value);
                 CombatSubsystem->RecordAppliedDamage(Entity, Combat, Slot.Source, Slot.EffectId,
-                    PreviousHealth - Vitals.Health, Vitals.Health <= 0, CurrentTick, Vitals.Health, Vitals.MaxHealth);
+                    PreviousHealth - Vitals.Health, Vitals.Health <= 0, CurrentTick, Vitals.Health, Vitals.MaxHealth, PreviousMaxHealth);
                 Slot.NextPeriodicTick += Slot.PeriodTicks;
                 ++Processed;
             }
@@ -655,12 +659,14 @@ void UMassEffectSubsystem::TickEntity(const FMassEntityHandle Entity, FMassExecu
 		if (Effect.ExecutionCount == 0 && Slot.PeriodTicks > 0 && FMassSimulationClock::HasReached(CurrentTick, Slot.NextPeriodicTick))
 		{
 			const uint32 DueCount = 1 + (CurrentTick - Slot.NextPeriodicTick) / Slot.PeriodTicks;
+			const float PreviousMaxHealth = Vitals.MaxHealth;
 			const float PreviousHealth = Vitals.Health;
-			ApplyModifiers(Effect, EMassModifierTiming::Periodic,
+			ApplyEvaluation(Effect, EMassModifierTiming::Periodic,
 				Slot.StackMagnitudeSum * static_cast<float>(DueCount), static_cast<float>(DueCount),
-				Slot.SetByCallerValueMask, Slot.SetByCallerValueSums, Unit, Vitals, Attributes);
+				Slot.SetByCallerValueMask, Slot.SetByCallerValueSums, Unit, Vitals, Attributes,
+				Slot.Source, Entity, Slot.ExecutionContext, CurrentTick, &Context.GetEntityManagerChecked());
 			CombatSubsystem->RecordAppliedDamage(Entity, Combat, Slot.Source, Slot.EffectId,
-				PreviousHealth - Vitals.Health, Vitals.Health <= 0.0f, CurrentTick, Vitals.Health, Vitals.MaxHealth);
+				PreviousHealth - Vitals.Health, Vitals.Health <= 0.0f, CurrentTick, Vitals.Health, Vitals.MaxHealth, PreviousMaxHealth);
 			Slot.NextPeriodicTick += DueCount * Slot.PeriodTicks;
 		}
 	}
@@ -748,7 +754,7 @@ bool UMassEffectSubsystem::ApplyEvaluation(const FMassCompiledEffect& Effect, EM
     const TStaticArray<float, Massbility::MaxEffectSetByCallerValues>& Values,
     const FMassUnitFragment& Unit, FMassVitalFragment& Vitals, FMassAttributeFragment& Attributes,
     FMassEntityHandle Source, FMassEntityHandle Target, const FMassEffectExecutionContext& ExecutionContext,
-    uint32 CurrentTick) const
+    uint32 CurrentTick, const FMassEntityManager* EntityManager) const
 {
     const auto* Layout = MassSubsystem->FindCompiledLayout(Unit.AttributeLayoutId);
     if (!Layout || Effect.LayoutId != Unit.AttributeLayoutId) return false;
@@ -772,18 +778,11 @@ bool UMassEffectSubsystem::ApplyEvaluation(const FMassCompiledEffect& Effect, EM
         if (!Binding.Strategy || !Binding.Strategy->Execute(Input, Result)
             || !Result.Commit(*MassSubsystem, *Layout, NewVitals, NewAttributes)) return false;
     }
-    if (UWorld* World = GetWorld())
+    if (EntityManager && EntityManager->IsEntityValid(Target)
+        && FMassEntityView(*EntityManager, Target).HasTag<FMassAgentHealthDisabledTag>())
     {
-        if (UMassEntitySubsystem* Entities = World->GetSubsystem<UMassEntitySubsystem>())
-        {
-            FMassEntityManager& EntityManager = Entities->GetMutableEntityManager();
-            if (EntityManager.IsEntityValid(Target)
-                && FMassEntityView(EntityManager, Target).HasTag<FMassAgentHealthDisabledTag>())
-            {
-                NewVitals.Health = Vitals.Health;
-                NewVitals.MaxHealth = Vitals.MaxHealth;
-            }
-        }
+        NewVitals.Health = Vitals.Health;
+        NewVitals.MaxHealth = Vitals.MaxHealth;
     }
     Vitals = NewVitals;
     Attributes = NewAttributes;

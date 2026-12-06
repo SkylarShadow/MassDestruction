@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Combat/MassCombatTypes.h"
+
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Mass/EntityHandle.h"
@@ -65,6 +67,10 @@ public:
 	FMassEntityHandle GetEntity() const { return Entity; }
 
 private:
+	friend class FMassAgentLifecycleIntegrationTest;
+	UFUNCTION()
+	void HandleHealthEvents(const TArray<FMassHealthEvent>& Events);
+
 	FMassEntityHandle Entity;
 	float OwnerHealth = 0;
 	float OwnerMaxHealth = 0;

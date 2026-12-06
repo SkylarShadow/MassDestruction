@@ -7,6 +7,9 @@
 #include "MassEntityManager.h"
 #include "MassStateTreeExecutionContext.h"
 #include "Engine/World.h"
+#include "Navigation/MassbilityNavigationSubsystem.h"
+#include "Movement/MassUnitMovementFragments.h"
+#include "MassMovementFragments.h"
 
 namespace MassbilityAI
 {
@@ -37,8 +40,17 @@ inline const FMassCompiledAbility* ResolveAbility(FMassStateTreeExecutionContext
 }
 inline void StopMovement(FMassStateTreeExecutionContext& Context)
 {
+	if (auto* Nav = Context.GetWorld()->GetSubsystem<UMassbilityNavigationSubsystem>()) Nav->Cancel(Context.GetEntity());
 	if (auto* Intent = Context.GetEntityManager().GetFragmentDataPtr<FMassMoveIntentFragment>(Context.GetEntity()))
 	{
+		if (Intent->bUseNavigation)
+		{
+			if (auto* Input = Context.GetEntityManager().GetFragmentDataPtr<FMassDesiredMovementFragment>(Context.GetEntity())) Input->DesiredVelocity = FVector::ZeroVector;
+			if (auto* Movement = Context.GetEntityManager().GetFragmentDataPtr<FMassUnitMovementFragment>(Context.GetEntity()))
+			{ Movement->DesiredDelta = FVector::ZeroVector; Movement->DesiredVelocity = FVector::ZeroVector; Movement->Velocity = FVector::ZeroVector; }
+			if (auto* Velocity = Context.GetEntityManager().GetFragmentDataPtr<FMassVelocityFragment>(Context.GetEntity())) Velocity->Value = FVector::ZeroVector;
+		}
+		Intent->bUseNavigation = false;
 		Intent->Mode = EMassAIMoveMode::None;
 		Intent->bArrived = false;
 		Intent->bFailed = false;

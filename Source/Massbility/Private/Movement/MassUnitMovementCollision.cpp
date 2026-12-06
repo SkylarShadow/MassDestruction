@@ -95,7 +95,10 @@ bool MassUnitMovementCollision::FindGround(UWorld& World, const FTransform& Tran
 	{
 		return false;
 	}
+	// Keep swept capsules slightly above the floor. Exact contact can become an initial
+	// overlap after float conversion in Chaos, blocking even a horizontal slide at t=0.
+	const float FloorClearance = Shape.Kind == EMassUnitShapeKind::Point ? 0.f : 2.f;
 	OutGroundLocation = FVector(Transform.GetLocation().X, Transform.GetLocation().Y,
-		Hit.ImpactPoint.Z + GroundOffset - Transform.GetRotation().RotateVector(Shape.LocalOffset).Z);
+		Hit.ImpactPoint.Z + GroundOffset + FloorClearance - Transform.GetRotation().RotateVector(Shape.LocalOffset).Z);
 	return true;
 }

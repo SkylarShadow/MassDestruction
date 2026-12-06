@@ -99,7 +99,7 @@ private:
         const TStaticArray<float, Massbility::MaxEffectSetByCallerValues>& Values,
         const FMassUnitFragment& Unit, FMassVitalFragment& Vitals, FMassAttributeFragment& Attributes,
         FMassEntityHandle Source, FMassEntityHandle Target, const FMassEffectExecutionContext& ExecutionContext,
-        uint32 CurrentTick) const;
+        uint32 CurrentTick, const FMassEntityManager* EntityManager = nullptr) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMassEntitySubsystem> EntitySubsystem;

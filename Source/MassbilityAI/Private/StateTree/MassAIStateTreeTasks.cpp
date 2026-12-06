@@ -1,5 +1,9 @@
 #include "StateTree/MassAIStateTreeTasks.h"
 #include "MassAIHelpers.h"
+#include "Navigation/MassbilityNavigationSubsystem.h"
+#include "Movement/MassUnitMovementFragments.h"
+#include "Agent/MassUnitAgentFragments.h"
+#include "MassEntityView.h"
 
 EStateTreeRunStatus FMassAIWaitTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult&) const
 {
@@ -35,6 +39,9 @@ EStateTreeRunStatus FMassAIMoveTask::EnterState(FStateTreeExecutionContext& Cont
 		Distance = FMath::Sqrt(Ability->RangeSquared) * Data.StopRangeScale;
 		b2D = Ability->bUse2DDistance;
 	}
+	MassbilityAI::StopMovement(Mass);
+	Intent.bUseNavigation = false;
+	Intent.NavigationFailure = EMassNavigationFailure::None;
 	Intent.Mode = Mode;
 	Intent.Destination = Data.Destination;
 	Intent.StopDistance = Distance;
@@ -45,6 +52,25 @@ EStateTreeRunStatus FMassAIMoveTask::EnterState(FStateTreeExecutionContext& Cont
 	Intent.bFailed = false;
 	Data.OwnerSerial = ++Intent.OwnerSerial;
 	return Mode == EMassAIMoveMode::None ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FMassAINavigateTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	auto& Mass = static_cast<FMassStateTreeExecutionContext&>(Context);
+	const FMassEntityView View(Mass.GetEntityManager(), Mass.GetEntity());
+	if ((Mode != EMassAIMoveMode::Location && Mode != EMassAIMoveMode::Target)
+		|| !View.HasTag<FMassUnitGroundMovementTag>() || View.HasTag<FMassOwnerDrivenAgentTag>())
+	{
+		MassbilityAI::StopMovement(Mass);
+		auto& Intent = Mass.GetEntityManager().GetFragmentDataChecked<FMassMoveIntentFragment>(Mass.GetEntity());
+		Intent.NavigationFailure = EMassNavigationFailure::InvalidConfiguration;
+		Intent.bFailed = true;
+		return EStateTreeRunStatus::Failed;
+	}
+	const auto Result = FMassAIMoveTask::EnterState(Context, Transition);
+	if (Result == EStateTreeRunStatus::Running)
+		Mass.GetEntityManager().GetFragmentDataChecked<FMassMoveIntentFragment>(Mass.GetEntity()).bUseNavigation = true;
+	return Result;
 }
 EStateTreeRunStatus FMassAIMoveTask::Tick(FStateTreeExecutionContext& Context, float) const
 {

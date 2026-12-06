@@ -158,6 +158,7 @@ void UMassUnitMovementProcessor::Execute(FMassEntityManager& EntityManager, FMas
 			FVector Delta = FVector::ZeroVector;
 			bool bLastForcedTick = false;
 			const bool bForced = ForcedState.bActive;
+			Movement.bForcedThisTick = bForced;
 			if (const int32* SampleIndex = SampleIndices.Find(Entity))
 			{
 				if ((static_cast<uint32>(Entity.Index) + Tick) % Interval == 0)
