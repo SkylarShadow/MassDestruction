@@ -8,7 +8,7 @@
 #include "MassCombatTypes.generated.h"
 
 USTRUCT(BlueprintType)
-struct MASSBILITY_API FMassLifeEvent
+struct MASSBILITY_API FMassHealthEvent
 {
 	GENERATED_BODY()
 

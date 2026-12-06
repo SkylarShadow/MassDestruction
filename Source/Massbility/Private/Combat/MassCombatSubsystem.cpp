@@ -84,7 +84,7 @@ void UMassCombatSubsystem::RecordAppliedDamage(const FMassEntityHandle Target, F
 	{
 		return;
 	}
-	FMassLifeEvent Event;
+	FMassHealthEvent Event;
 	Event.EntityIndex = Target.Index;
 	Event.EntitySerial = Target.SerialNumber;
 	Event.PreviousHealth = CurrentHealth + AppliedDamage;
@@ -107,28 +107,28 @@ void UMassCombatSubsystem::RecordAppliedDamage(const FMassEntityHandle Target, F
 	}
 }
 
-void UMassCombatSubsystem::DispatchLifeEvents()
+void UMassCombatSubsystem::DispatchHealthEvents()
 {
 	if (!PendingHealthChanges.IsEmpty())
 	{
-		TArray<FMassLifeEvent> Batch = MoveTemp(PendingHealthChanges);
+		TArray<FMassHealthEvent> Batch = MoveTemp(PendingHealthChanges);
 		PendingHealthChanges.Reset();
 		OnUnitsHealthChangedBatch.Broadcast(Batch);
 	}
 	if (!PendingHits.IsEmpty())
 	{
-		TArray<FMassLifeEvent> Batch = MoveTemp(PendingHits);
+		TArray<FMassHealthEvent> Batch = MoveTemp(PendingHits);
 		PendingHits.Reset();
 		OnUnitsHitBatch.Broadcast(Batch);
 	}
 	if (DispatchedDeathCount < DeathEvents.Num())
 	{
-		TArray<FMassLifeEvent> Batch;
+		TArray<FMassHealthEvent> Batch;
 		Batch.Reserve(DeathEvents.Num() - DispatchedDeathCount);
 		for (int32 Index = DispatchedDeathCount; Index < DeathEvents.Num(); ++Index)
 		{
 			const FMassDeathEvent& Death = DeathEvents[Index];
-			FMassLifeEvent& Event = Batch.AddDefaulted_GetRef();
+			FMassHealthEvent& Event = Batch.AddDefaulted_GetRef();
 			Event.EntityIndex = Death.Victim.Index;
 			Event.EntitySerial = Death.Victim.SerialNumber;
 		}
