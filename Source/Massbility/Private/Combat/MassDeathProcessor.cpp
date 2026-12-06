@@ -69,4 +69,5 @@ void UMassDeathProcessor::Execute(FMassEntityManager& EntityManager, FMassExecut
 			ChunkContext.Defer().RemoveTag<FMassDyingTag>(ChunkContext.GetEntity(It));
 		}
 	});
+	CombatSubsystem->DispatchLifeEvents();
 }

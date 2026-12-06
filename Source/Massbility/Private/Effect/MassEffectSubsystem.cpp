@@ -466,7 +466,7 @@ bool UMassEffectSubsystem::ApplyRequest(FMassEntityManager& EntityManager, FMass
 		const bool bApplied = ApplyEvaluation(*Effect, EMassModifierTiming::Instant, Spec.MagnitudeScale, Spec.MagnitudeScale,
 			SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick);
 		CombatSubsystem->RecordAppliedDamage(Spec.Target, *Combat, Spec.Source, Spec.EffectId,
-			PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick);
+			PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick, Vitals->Health, Vitals->MaxHealth);
 		return bApplied;
 	}
 
@@ -495,7 +495,7 @@ bool UMassEffectSubsystem::ApplyRequest(FMassEntityManager& EntityManager, FMass
 		if (!ApplyEvaluation(*Effect, EMassModifierTiming::Instant, Spec.MagnitudeScale, Spec.MagnitudeScale,
 			SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick)) { return false; }
 		CombatSubsystem->RecordAppliedDamage(Spec.Target, *Combat, Spec.Source, Spec.EffectId,
-			PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick);
+			PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick, Vitals->Health, Vitals->MaxHealth);
 		if (Effect->StackPolicy == EMassEffectStackPolicy::AddStack && ExistingSlot->StackCount < Effect->StackLimit)
 		{
 			ApplyModifiers(*Effect, EMassModifierTiming::Ongoing, Spec.MagnitudeScale, Spec.MagnitudeScale,
@@ -525,7 +525,7 @@ bool UMassEffectSubsystem::ApplyRequest(FMassEntityManager& EntityManager, FMass
 	if (!ApplyEvaluation(*Effect, EMassModifierTiming::Instant, Spec.MagnitudeScale, Spec.MagnitudeScale,
 		SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes, Spec.Source, Spec.Target, ExecutionContext, CurrentTick)) { return false; }
 	CombatSubsystem->RecordAppliedDamage(Spec.Target, *Combat, Spec.Source, Spec.EffectId,
-		PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick);
+		PreviousHealth - Vitals->Health, Vitals->Health <= 0.0f, CurrentTick, Vitals->Health, Vitals->MaxHealth);
 	ApplyModifiers(*Effect, EMassModifierTiming::Ongoing, Spec.MagnitudeScale, Spec.MagnitudeScale,
 		SetByCallerValueMask, SetByCallerValues, *Unit, *Vitals, *Attributes);
 	EmptySlot->Source = Spec.Source;
@@ -628,7 +628,7 @@ void UMassEffectSubsystem::TickEntity(const FMassEntityHandle Entity, FMassExecu
                 if (!bApplied)
                     UE_LOG(LogMassbility, Warning, TEXT("Periodic execution failed for Effect %u."), Slot.EffectId.Value);
                 CombatSubsystem->RecordAppliedDamage(Entity, Combat, Slot.Source, Slot.EffectId,
-                    PreviousHealth - Vitals.Health, Vitals.Health <= 0, CurrentTick);
+                    PreviousHealth - Vitals.Health, Vitals.Health <= 0, CurrentTick, Vitals.Health, Vitals.MaxHealth);
                 Slot.NextPeriodicTick += Slot.PeriodTicks;
                 ++Processed;
             }
@@ -658,7 +658,7 @@ void UMassEffectSubsystem::TickEntity(const FMassEntityHandle Entity, FMassExecu
 				Slot.StackMagnitudeSum * static_cast<float>(DueCount), static_cast<float>(DueCount),
 				Slot.SetByCallerValueMask, Slot.SetByCallerValueSums, Unit, Vitals, Attributes);
 			CombatSubsystem->RecordAppliedDamage(Entity, Combat, Slot.Source, Slot.EffectId,
-				PreviousHealth - Vitals.Health, Vitals.Health <= 0.0f, CurrentTick);
+				PreviousHealth - Vitals.Health, Vitals.Health <= 0.0f, CurrentTick, Vitals.Health, Vitals.MaxHealth);
 			Slot.NextPeriodicTick += DueCount * Slot.PeriodTicks;
 		}
 	}
