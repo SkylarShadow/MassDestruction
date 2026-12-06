@@ -29,7 +29,6 @@ bool UMassISMPresentationProcessor::ShouldAllowQueryBasedPruning(bool bRuntimeMo
 void UMassISMPresentationProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager)
 {
     VisualQuery.AddRequirement<FMassUnitFragment>(EMassFragmentAccess::ReadOnly);
-    VisualQuery.AddRequirement<FMassStateFragment>(EMassFragmentAccess::ReadOnly);
     VisualQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadOnly);
 }
 
@@ -44,11 +43,9 @@ void UMassISMPresentationProcessor::Execute(FMassEntityManager& EntityManager, F
     VisualQuery.ForEachEntityChunk(Context, [Presentation, Runtime](FMassExecutionContext& Chunk)
     {
         const auto Units = Chunk.GetFragmentView<FMassUnitFragment>();
-        const auto States = Chunk.GetFragmentView<FMassStateFragment>();
         const auto Transforms = Chunk.GetFragmentView<FTransformFragment>();
         for (FMassExecutionContext::FEntityIterator It = Chunk.CreateEntityIterator(); It; ++It)
         {
-            if (EnumHasAnyFlags(States[It].StateFlags, EMassStateFlags::Dying | EMassStateFlags::Dead)) continue;
             const UMassUnitDefinition* Definition = Runtime->FindUnitDefinition(Units[It].UnitDefinitionId);
             const auto* Trait = Definition ? Cast<UMassISMVisualTrait>(Definition->GetVisualTrait()) : nullptr;
             if (Trait) Presentation->Submit(Units[It].UnitDefinitionId, *Trait, Transforms[It].GetTransform());

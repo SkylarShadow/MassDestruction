@@ -41,6 +41,8 @@ public:
 	float GetInitialHealth() const { return InitialHealth; }
 	float GetInitialMaxHealth() const { return InitialMaxHealth; }
 	float GetInitialMoveSpeed() const { return InitialMoveSpeed; }
+	float GetDyingDuration() const { return DyingDuration; }
+	float GetDeadDuration() const { return DeadDuration; }
 	const UMassUnitMovementTrait* GetMovementTrait() const { return MovementTrait; }
 	const UMassUnitSeparationTrait* GetSeparationTrait() const { return SeparationTrait; }
 	const UMassUnitVisualTrait* GetVisualTrait() const { return VisualTrait; }
@@ -77,6 +79,14 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Unit", meta = (ClampMin = "0.0", AllowPrivateAccess = "true"))
 	float InitialMoveSpeed = 300.0f;
+
+	/** Time from death confirmation to Dead. Zero transitions in the same processing pass. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Lifecycle", meta = (ClampMin = "0.0", Units = "s", AllowPrivateAccess = "true"))
+	float DyingDuration = 0.5f;
+
+	/** Time spent as Dead before automatic removal. Zero removes the entity immediately after Dying. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Massbility|Lifecycle", meta = (ClampMin = "0.0", Units = "s", AllowPrivateAccess = "true"))
+	float DeadDuration = 5.0f;
     
 	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitMovementTrait> MovementTrait;

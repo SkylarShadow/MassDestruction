@@ -17,6 +17,7 @@ struct MASSBILITY_API FMassCombatFragment : public FMassFragment
 	FMassEffectId LastDamageEffect;
 	uint32 LastDamageTick = 0;
 	uint32 DeathStartedTick = 0;
+	uint32 DeadStartedTick = 0;
 };
 
 USTRUCT()
