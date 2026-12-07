@@ -72,6 +72,9 @@ private:
 	TMap<FCacheKey, FCachedPath> Cache;
 	uint64 NextRevision = 0, LastDispatchFrame = MAX_uint64;
 	FMassNavigationStats Stats;
+	bool bLoggedRuntimeAgentConfig = false;
+	bool bLoggedRuntimeAgentMismatch = false;
+	bool bLoggedSupportedAgents = false;
 	void Enqueue(FMassEntityHandle Entity, FAgent& Agent, double Now);
 	void OnPathResult(uint32 QueryId, ENavigationQueryResult::Type Result, FNavPathSharedPtr Path,
 		FMassEntityHandle Entity, uint64 Revision, FCacheKey Key);

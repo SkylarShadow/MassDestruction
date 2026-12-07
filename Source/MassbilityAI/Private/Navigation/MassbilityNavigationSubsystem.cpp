@@ -20,7 +20,7 @@ void UMassbilityNavigationSubsystem::Deinitialize()
 {
 	if (auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()))
 		for (const auto& Pair : Agents) if (Pair.Value.QueryId) Nav->AbortAsyncFindPathRequest(Pair.Value.QueryId);
-	Agents.Reset(); Queue.Reset(); Cache.Reset(); QueueHead = 0; Stats = {};
+	Agents.Reset(); Queue.Reset(); Cache.Reset(); QueueHead = 0; Stats = {}; bLoggedRuntimeAgentConfig = false; bLoggedRuntimeAgentMismatch = false; bLoggedSupportedAgents = false;
 	Super::Deinitialize();
 }
 
@@ -80,6 +80,18 @@ bool UMassbilityNavigationSubsystem::Prepare(FAgent& Agent)
 	const auto* Config = Agent.Config.Get();
 	auto* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
 	if (!Nav || !Config) { Agent.Failure = EMassNavigationFailure::NoNavigationData; return false; }
+	if (!bLoggedSupportedAgents)
+	{
+		bLoggedSupportedAgents = true;
+		const TArray<FNavDataConfig>& SupportedAgents = Nav->GetSupportedAgents();
+		for (int32 Index = 0; Index < SupportedAgents.Num(); ++Index)
+		{
+			const FNavDataConfig& Supported = SupportedAgents[Index];
+			UE_LOG(LogMassbilityNavigation, Log,
+				TEXT("Supported Agent[%d]: Radius=%.1f Height=%.1f"),
+				Index, Supported.AgentRadius, Supported.AgentHeight);
+		}
+	}
 	if (Config->SupportedAgentIndex >= 0)
 	{
 		if (!Nav->GetSupportedAgents().IsValidIndex(Config->SupportedAgentIndex))
@@ -91,20 +103,39 @@ bool UMassbilityNavigationSubsystem::Prepare(FAgent& Agent)
 	}
 	const ANavigationData* Data = Nav->GetNavDataForProps(Agent.Properties, Agent.Feet);
 	if (!Data || !Data->IsA<ARecastNavMesh>()) { Agent.Failure = EMassNavigationFailure::NoNavigationData; return false; }
+	if (!bLoggedRuntimeAgentConfig)
+	{
+		bLoggedRuntimeAgentConfig = true;
+		UE_LOG(LogMassbilityNavigation, Log,
+			TEXT("Runtime NavData: %s Radius=%.1f Height=%.1f; Mass Shape Radius=%.1f Height=%.1f"),
+			*Data->GetName(), Data->GetConfig().AgentRadius, Data->GetConfig().AgentHeight,
+			Agent.Properties.AgentRadius, Agent.Properties.AgentHeight);
+	}
 	// GetNavDataForProps may return a nearest match; never navigate a large capsule through a smaller mesh.
 	if (Data->GetConfig().AgentRadius + .1f < Agent.Properties.AgentRadius
 		|| Data->GetConfig().AgentHeight + .1f < Agent.Properties.AgentHeight)
-	{ Agent.Failure = EMassNavigationFailure::InvalidConfiguration; return false; }
+	{
+		Agent.Failure = EMassNavigationFailure::InvalidConfiguration;
+		if (!bLoggedRuntimeAgentMismatch)
+		{
+			bLoggedRuntimeAgentMismatch = true;
+			UE_LOG(LogMassbilityNavigation, Warning,
+				TEXT("NavData %s agent radius=%.1f height=%.1f is smaller than Mass shape radius=%.1f height=%.1f. Set Project Settings > Navigation System > Supported Agents to at least the Mass shape size, then rebuild navigation."),
+				*Data->GetName(), Data->GetConfig().AgentRadius, Data->GetConfig().AgentHeight,
+				Agent.Properties.AgentRadius, Agent.Properties.AgentHeight);
+		}
+		return false;
+	}
 	Agent.NavData = Data;
 	Agent.Filter = Data->GetQueryFilter(Config->QueryFilter);
 	FNavLocation Start, End;
 	if (!Data->ProjectPoint(Agent.Feet, Start, Config->ProjectionExtent, Agent.Filter)
 		|| !Data->ProjectPoint(Agent.Goal, End, Config->ProjectionExtent, Agent.Filter))
-	{ Agent.Failure = EMassNavigationFailure::ProjectionFailed; UE_LOG(LogMassbilityNavigation, Warning, TEXT("NavMesh projection failed: start=%s goal=%s"), *Agent.Feet.ToCompactString(), *Agent.Goal.ToCompactString()); return false; }
+	{ Agent.Failure = EMassNavigationFailure::ProjectionFailed; return false; }
 	// A large projection box must not silently teleport the start through a wall or to another floor.
 	if (FVector::DistSquared2D(Start.Location, Agent.Feet) > FMath::Square(5.f)
 		|| FMath::Abs(Start.Location.Z - Agent.Feet.Z) > 50.f)
-	{ Agent.Failure = EMassNavigationFailure::ProjectionFailed; UE_LOG(LogMassbilityNavigation, Warning, TEXT("Mass agent start is too far from NavMesh: feet=%s projected=%s"), *Agent.Feet.ToCompactString(), *Start.Location.ToCompactString()); return false; }
+	{ Agent.Failure = EMassNavigationFailure::ProjectionFailed; return false; }
 	Agent.RequestedGoal = Agent.Goal;
 	Agent.ProjectedGoal = End.Location;
 	return true;
@@ -157,7 +188,8 @@ void UMassbilityNavigationSubsystem::OnPathResult(uint32 QueryId, ENavigationQue
 		// UpdateAgent retries after the normal interval. A bad join must not create an
 		// unbounded callback -> query loop that bypasses throttling and stuck detection.
 		const auto* Config = Agent->Config.Get();
-		if (!Config || ++Agent->StuckRepaths > Config->MaxStuckRepaths) Agent->Failure = EMassNavigationFailure::Stuck;
+		if (!Config || ++Agent->StuckRepaths > Config->MaxStuckRepaths)
+		{ Agent->Failure = EMassNavigationFailure::Stuck; }
 		return;
 	}
 	const auto* Settings = GetDefault<UMassbilityNavigationSettings>();
@@ -206,7 +238,7 @@ void UMassbilityNavigationSubsystem::DispatchRequests()
 		++Processed;
 		Agent->bQueued = false; Stats.Queued = FMath::Max(0, Stats.Queued - 1);
 		Stats.MaxQueueWaitSeconds = FMath::Max(Stats.MaxQueueWaitSeconds, Now - Agent->QueuedTime);
-		if (!Prepare(*Agent)) continue;
+		if (!Prepare(*Agent)) { continue; }
 		const FCacheKey Key = MakeKey(*Agent);
 		if (const auto* Cached = Cache.Find(Key); Cached && AttachPath(*Agent, Cached->Path))
 		{ ++Stats.CacheHits; continue; }
@@ -216,7 +248,7 @@ void UMassbilityNavigationSubsystem::DispatchRequests()
 		Agent->QueryId = Nav->FindPathAsync(Agent->Properties, Query,
 			FNavPathQueryDelegate::CreateUObject(this, &UMassbilityNavigationSubsystem::OnPathResult, Request.Entity, Request.Revision, Key));
 		if (Agent->QueryId) { ++Stats.Submitted; ++Stats.InFlight; }
-		else Agent->Failure = EMassNavigationFailure::Unreachable;
+		else { Agent->Failure = EMassNavigationFailure::Unreachable; }
 	}
 	if (QueueHead == Queue.Num()) { Queue.Reset(); QueueHead = 0; }
 	else if (QueueHead > 4096 && QueueHead > Queue.Num() / 2) { Queue.RemoveAt(0, QueueHead, EAllowShrinking::No); QueueHead = 0; }
