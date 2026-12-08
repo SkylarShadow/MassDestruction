@@ -6,6 +6,8 @@
 #include "Entity/MassUnitDefinition.h"
 #include "Entity/MassFragments.h"
 #include "Movement/MassUnitMovementFragments.h"
+#include "Movement/MassUnitAvoidanceFragments.h"
+#include "Movement/MassUnitNavigationStateFragment.h"
 #include "Movement/MassForcedMovementFragments.h"
 #include "Shape/MassUnitShapeFragments.h"
 #include "Mass/EntityFragments.h"
@@ -26,9 +28,13 @@ void UMassbilityNavigationProcessor::ConfigureQueries(const TSharedRef<FMassEnti
 {
 	Query.AddRequirement<FMassMoveIntentFragment>(EMassFragmentAccess::ReadWrite);
 	Query.AddRequirement<FMassDesiredMovementFragment>(EMassFragmentAccess::ReadWrite);
+	Query.AddRequirement<FMassUnitORCAFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional);
+	Query.AddRequirement<FMassUnitAvoidanceFragment>(EMassFragmentAccess::ReadOnly, EMassFragmentPresence::Optional);
+	Query.AddRequirement<FMassUnitNavigationStateFragment>(EMassFragmentAccess::ReadWrite, EMassFragmentPresence::Optional);
 	Query.AddRequirement<FMassUnitFragment>(EMassFragmentAccess::ReadOnly);
 	Query.AddRequirement<FMassVitalFragment>(EMassFragmentAccess::ReadOnly);
 	Query.AddRequirement<FMassStateFragment>(EMassFragmentAccess::ReadOnly);
+	Query.AddRequirement<FMassAbilityFragment>(EMassFragmentAccess::ReadOnly);
 	Query.AddRequirement<FMassTargetFragment>(EMassFragmentAccess::ReadOnly);
 	Query.AddRequirement<FMassForcedMovementFragment>(EMassFragmentAccess::ReadOnly);
 	Query.AddRequirement<FMassUnitMovementShapeFragment>(EMassFragmentAccess::ReadOnly);
@@ -52,9 +58,13 @@ void UMassbilityNavigationProcessor::Execute(FMassEntityManager& Manager, FMassE
 		{
 			auto Moves = Chunk.GetMutableFragmentView<FMassMoveIntentFragment>();
 			auto Inputs = Chunk.GetMutableFragmentView<FMassDesiredMovementFragment>();
+			auto ORCAs = Chunk.GetMutableFragmentView<FMassUnitORCAFragment>();
+			auto Navigation = Chunk.GetMutableFragmentView<FMassUnitNavigationStateFragment>();
+			const auto Avoidance = Chunk.GetFragmentView<FMassUnitAvoidanceFragment>();
 			const auto Units = Chunk.GetFragmentView<FMassUnitFragment>();
 			const auto Vitals = Chunk.GetFragmentView<FMassVitalFragment>();
 			const auto States = Chunk.GetFragmentView<FMassStateFragment>();
+			const auto Abilities = Chunk.GetFragmentView<FMassAbilityFragment>();
 			const auto Targets = Chunk.GetFragmentView<FMassTargetFragment>();
 			const auto Forced = Chunk.GetFragmentView<FMassForcedMovementFragment>();
 			const auto Shapes = Chunk.GetFragmentView<FMassUnitMovementShapeFragment>();
@@ -63,6 +73,8 @@ void UMassbilityNavigationProcessor::Execute(FMassEntityManager& Manager, FMassE
 			{
 				const auto Entity = Chunk.GetEntity(It);
 				auto& Move = Moves[It];
+				if (!ORCAs.IsEmpty()) ORCAs[It].NavigationWallCount = 0;
+				if (!Navigation.IsEmpty()) Navigation[It].bNavigationWaiting = false;
 				if (!Move.bUseNavigation) { Nav->Cancel(Entity); continue; }
 				Inputs[It].DesiredVelocity = FVector::ZeroVector;
 				if (Move.Mode == EMassAIMoveMode::None || Move.bFailed
@@ -82,7 +94,11 @@ void UMassbilityNavigationProcessor::Execute(FMassEntityManager& Manager, FMassE
 				const auto* Definition = Runtime->FindUnitDefinition(Units[It].UnitDefinitionId);
 				const auto* Config = Definition ? Cast<UMassbilityNavMeshNavigationTrait>(Definition->GetNavigationTrait()) : nullptr;
 				Nav->UpdateAgent(Entity, Move, Config, Shapes[It].Shape, Transforms[It].GetTransform(), Goal,
-					FMath::Max(0.f, Vitals[It].MoveSpeed) * Move.SpeedScale, Dt, Forced[It].bActive, Inputs[It].DesiredVelocity);
+					FMath::Max(0.f, Vitals[It].MoveSpeed) * Move.SpeedScale, Dt, Forced[It].bActive, Inputs[It].DesiredVelocity,
+					!ORCAs.IsEmpty() && ORCAs[It].Settings.bEnabled && (Abilities[It].ActiveInstanceId != 0 || EnumHasAnyFlags(States[It].StateFlags, EMassStateFlags::MovementBlocked)),
+					!Avoidance.IsEmpty() && Avoidance[It].bAvoidanceYielding);
+				if (!ORCAs.IsEmpty() && !Navigation.IsEmpty())
+					Nav->UpdateAvoidanceBoundary(Entity, ORCAs[It], Navigation[It]);
 			}
 		});
 	}

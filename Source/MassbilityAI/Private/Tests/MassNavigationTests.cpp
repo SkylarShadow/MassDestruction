@@ -14,6 +14,7 @@
 #include "Movement/MassUnitMovementProcessor.h"
 #include "Movement/MassUnitMovementFragments.h"
 #include "Movement/MassUnitSeparationTrait.h"
+#include "Movement/MassUnitAvoidanceProcessor.h"
 #include "Shape/MassUnitShapeTrait.h"
 #include "Mass/EntityFragments.h"
 #include "Entity/MassFragments.h"
@@ -241,6 +242,8 @@ bool FMassNavigationScaleTest::RunTest(const FString&)
 	// Real entities exercise the complete StateTree -> navigation -> acceleration -> collision -> boundary chain.
 	auto* Runtime = World->GetSubsystem<UMassRuntimeSubsystem>();
 	auto& Manager = World->GetSubsystem<UMassEntitySubsystem>()->GetMutableEntityManager();
+	for (const bool bORCA : {false, true})
+	{
 	auto* Definition = NewObject<UMassUnitDefinition>(World);
 	auto* Behavior = NewObject<UMassStateTreeBehaviorTrait>(Definition);
 	auto* Tree = NewObject<UStateTree>(World);
@@ -264,8 +267,9 @@ bool FMassNavigationScaleTest::RunTest(const FString&)
 	Capsule->Radius = 30; Capsule->HalfHeight = 60;
 	SetNavObject(Definition, TEXT("MovementShape"), Capsule);
 	SetNavObject(Definition, TEXT("SeparationTrait"), NewObject<UMassUnitSeparationTrait>(Definition));
-	const auto First = Runtime->CreateUnitWithoutAbilities(*Definition, FTransform(FVector(-800,0,62)));
-	const auto Second = Runtime->CreateUnitWithoutAbilities(*Definition, FTransform(FVector(-800,15,62)));
+	if (bORCA) SetNavObject(Definition, TEXT("AvoidanceTrait"), NewObject<UMassUnitORCAAvoidanceTrait>(Definition));
+	const auto First = Runtime->CreateUnitWithoutAbilities(*Definition, FTransform(FVector(-800,bORCA ? -75 : 0,62)));
+	const auto Second = Runtime->CreateUnitWithoutAbilities(*Definition, FTransform(FVector(-800,bORCA ? 75 : 15,62)));
 	if (!TestTrue(TEXT("Two ground units spawned"), First.IsSet() && Second.IsSet())) return false;
 	auto* BehaviorProcessor = NewObject<UMassAIBehaviorProcessor>(World);
 	auto* NavigationProcessor = NewObject<UMassbilityNavigationProcessor>(World);
@@ -273,7 +277,8 @@ bool FMassNavigationScaleTest::RunTest(const FString&)
 	auto* GroundProcessor = NewObject<UMassUnitGroundMovementProcessor>(World);
 	auto* MovementProcessor = NewObject<UMassUnitMovementProcessor>(World);
 	auto* BoundaryProcessor = NewObject<UMassbilityNavigationBoundaryProcessor>(World);
-	UMassProcessor* Processors[] = {NavigationProcessor, DirectProcessor, GroundProcessor, MovementProcessor, BoundaryProcessor, BehaviorProcessor};
+	auto* AvoidanceProcessor = NewObject<UMassUnitAvoidanceProcessor>(World);
+	UMassProcessor* Processors[] = {NavigationProcessor, DirectProcessor, GroundProcessor, AvoidanceProcessor, MovementProcessor, BoundaryProcessor, BehaviorProcessor};
 	for (auto* Processor : Processors) Processor->CallInitialize(World, Manager.AsShared());
 	FMassExecutionContext Context(Manager, .05f, false); Context.SetExecutionType(EMassExecutionContextType::Processor);
 	float ActualMaxY = 0;
@@ -297,6 +302,7 @@ bool FMassNavigationScaleTest::RunTest(const FString&)
 		int32(Manager.GetFragmentDataChecked<FMassMoveIntentFragment>(Second).NavigationFailure)));
 	Runtime->DestroyUnit(First); Runtime->DestroyUnit(Second);
 	TestEqual(TEXT("Destroyed entities release paths"), Service->Agents.Num(), 0);
+	}
 	return true;
 }
 #endif

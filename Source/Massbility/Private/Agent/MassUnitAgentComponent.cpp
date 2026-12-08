@@ -8,6 +8,7 @@
 #include "Mass/EntityFragments.h"
 #include "MassMovementFragments.h"
 #include "Movement/MassUnitMovementFragments.h"
+#include "Movement/MassUnitAvoidanceFragments.h"
 #include "MassEntitySubsystem.h"
 #include "MassEntityManager.h"
 #include "Engine/World.h"
@@ -110,6 +111,7 @@ void UMassUnitAgentComponent::TickComponent(float DeltaTime, ELevelTick TickType
 	FMassVitalFragment* Vitals = Manager.GetFragmentDataPtr<FMassVitalFragment>(Entity);
 	FMassUnitMovementFragment* Movement = Manager.GetFragmentDataPtr<FMassUnitMovementFragment>(Entity);
 	if (!Transform || !Vitals || !Movement) return;
+	const auto* Separation = Manager.GetFragmentDataPtr<FMassUnitSeparationFragment>(Entity);
 
 	if (MovementMode == EMassAgentMovementMode::MassDriven)
 	{
@@ -119,10 +121,10 @@ void UMassUnitAgentComponent::TickComponent(float DeltaTime, ELevelTick TickType
 	{
 		const uint32 Tick = Runtime->GetSimulationClock().GetCurrentTick();
 		if (MovementMode == EMassAgentMovementMode::OwnerDriven && bApplyMassSeparationToOwner
-			&& LastSeparationTick != Tick && !Movement->SeparationVelocity.IsNearlyZero())
+			&& Separation && LastSeparationTick != Tick && !Separation->SeparationVelocity.IsNearlyZero())
 		{
 			FHitResult Hit;
-			const FVector Delta = Movement->SeparationVelocity
+			const FVector Delta = Separation->SeparationVelocity
 				/ Runtime->GetSimulationClock().GetTicksPerSecond();
 			if (ACharacter* Character = Cast<ACharacter>(Owner))
 			{

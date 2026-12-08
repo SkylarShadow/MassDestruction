@@ -21,6 +21,8 @@
 #include "Movement/MassUnitMovementFragments.h"
 #include "Movement/MassUnitMovementTrait.h"
 #include "Movement/MassUnitSeparationTrait.h"
+#include "Movement/MassUnitAvoidanceFragments.h"
+#include "Movement/MassUnitNavigationStateFragment.h"
 
 
 //根据一个 UMassUnitDefinition，创建并初始化一个完整的 Mass Entity
@@ -32,6 +34,18 @@ FMassEntityHandle FMassEntityFactory::Create(UMassRuntimeSubsystem& Subsystem,
 	{
 		UE_LOG(LogMassbility, Error, TEXT("Cannot create '%s': Massbility settings validation failed at world initialization."), *UnitDefinition.GetPathName());
 		return {};
+	}
+	if (const auto* ORCA = Cast<UMassUnitORCAAvoidanceTrait>(UnitDefinition.GetAvoidanceTrait()))
+	{
+		if (!UnitDefinition.GetMovementTrait() || !UnitDefinition.GetMovementTrait()->IsA<UMassUnitGroundMovementTrait>()
+			|| !FMath::IsFinite(ORCA->Radius) || ORCA->Radius < 0
+			|| !FMath::IsFinite(ORCA->NeighborDistance) || ORCA->NeighborDistance <= 0
+			|| !FMath::IsFinite(ORCA->TimeHorizon) || ORCA->TimeHorizon <= 0
+			|| !FMath::IsFinite(ORCA->WallTimeHorizon) || ORCA->WallTimeHorizon <= 0)
+		{
+			UE_LOG(LogMassbility, Error, TEXT("Cannot create '%s': ORCA requires Ground Movement and finite positive neighbor distance/time horizons."), *UnitDefinition.GetPathName());
+			return {};
+		}
 	}
 	// 先注册单位相关运行时数据，再创建实体并初始化所有基础 Fragment。
 	uint16 UnitDefinitionId = Massbility::InvalidId;
@@ -129,11 +143,31 @@ FMassEntityHandle FMassEntityFactory::Create(UMassRuntimeSubsystem& Subsystem,
 		MovementTrait->InitializeEntity(EntityManager, Entity, Movement);
 	}
 
-	if (const UMassUnitSeparationTrait* Separation = UnitDefinition.GetSeparationTrait())
+	if (UnitDefinition.GetNavigationTrait())
+		EntityManager.AddFragmentToEntity(Entity, FMassUnitNavigationStateFragment::StaticStruct());
+	if (UnitDefinition.GetAvoidanceTrait())
+		EntityManager.AddFragmentToEntity(Entity, FMassUnitAvoidanceFragment::StaticStruct());
+	if (const UMassUnitSeparationTrait* Separation = Cast<UMassUnitSeparationTrait>(UnitDefinition.GetAvoidanceTrait()))
 	{
 		FMassEntityView View(EntityManager, Entity);
 		const auto& Shape = View.GetFragmentData<FMassUnitMovementShapeFragment>().Shape;
-		View.GetFragmentData<FMassUnitMovementFragment>().Separation = Separation->Compile(Shape.Radius, Shape.HalfHeight);
+		const auto Settings = Separation->Compile(Shape.Radius, Shape.HalfHeight);
+		EntityManager.AddFragmentToEntity(Entity, FMassUnitSeparationFragment::StaticStruct());
+		EntityManager.GetFragmentDataChecked<FMassUnitSeparationFragment>(Entity).Settings = Settings;
+	}
+	else if (const auto* ORCA = Cast<UMassUnitORCAAvoidanceTrait>(UnitDefinition.GetAvoidanceTrait()))
+	{
+		EntityManager.AddFragmentToEntity(Entity, FMassUnitORCAFragment::StaticStruct());
+		FMassEntityView View(EntityManager, Entity);
+		View.GetFragmentData<FMassUnitAvoidanceFragment>().Mode = EMassUnitAvoidanceMode::ORCA;
+		const auto& Shape = View.GetFragmentData<FMassUnitMovementShapeFragment>().Shape;
+		auto& Settings = View.GetFragmentData<FMassUnitORCAFragment>().Settings;
+		Settings.bEnabled = View.HasTag<FMassUnitGroundMovementTag>();
+		Settings.Radius = FMath::Max(1.f, FMath::Max(Shape.Radius, ORCA->Radius));
+		Settings.NeighborDistance = FMath::Max(Settings.Radius * 2, ORCA->NeighborDistance);
+		Settings.MaxNeighbors = FMath::Clamp(ORCA->MaxNeighbors, 1, 32);
+		Settings.TimeHorizon = FMath::Max(.1f, ORCA->TimeHorizon);
+		Settings.WallTimeHorizon = FMath::Max(.1f, ORCA->WallTimeHorizon);
 	}
 
 	const FMassCompiledAbilityLoadout* Loadout = AbilitySubsystem

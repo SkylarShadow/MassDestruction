@@ -45,7 +45,7 @@ Navigation → AIMovement → GroundMovement → UnitMovement → NavigationBoun
 
 普通位移在世界碰撞后检查导航边界，包括 Separation 引起的位移；越界时回退到本步起点。强制位移（包括结束的最后一步）跳过导航边界限制，后续重新接入导航。此边界保护可能使狭窄处的拥堵更加明显，应使用卡住反馈或调整代理配置，而不是放宽到穿墙。
 
-地面胶囊保留 2 cm 离地容差，避免 Chaos 在精确贴地时因初始重叠阻断水平移动；点形状仍直接贴地。Separation 保留为局部软分离，本版本未接入 RVO2，也不提供拥堵情况下的通行保证。
+地面胶囊保留 2 cm 离地容差，避免 Chaos 在精确贴地时因初始重叠阻断水平移动；点形状仍直接贴地。AvoidanceTrait 可选 Separation 软分离或 ORCA 局部避障，详见 [MassUnitAvoidance.md](MassUnitAvoidance.md)。两种模式都不提供拥堵情况下的通行保证。
 
 NavigationFailure 保留在 MoveIntent，便于 C++ 调试：InvalidConfiguration、InvalidTarget、NoNavigationData、ProjectionFailed、Unreachable、UnsupportedLink、QueryTimeout、Stuck。仅接受完整路径；含特殊导航链接的路径明确失败。
 

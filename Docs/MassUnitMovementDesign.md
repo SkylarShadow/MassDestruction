@@ -39,7 +39,9 @@ separation is handled before the world query as described below.
 
 ## Soft separation
 
-Set an instanced `SeparationTrait` on each participating UnitDef. All enabled
+Select `Mass Unit Separation Trait` in each UnitDef's `AvoidanceTrait`. Legacy
+`SeparationTrait` assets migrate on load. ORCA is an alternative described in
+[MassUnitAvoidance.md](MassUnitAvoidance.md). All separation-enabled
 units share a snapshot grid regardless of definition or team. No trait means
 no participation. Radius defaults to MovementShape radius; Point shapes need
 an explicit radius. HalfHeight filters vertically separated units. Zero

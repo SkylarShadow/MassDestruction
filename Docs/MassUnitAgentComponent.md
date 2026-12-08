@@ -16,7 +16,7 @@ the GAS external-target proxy, or it will appear twice in the spatial index.
 - `MassDriven`: Mass locomotion supplies the transform and the component copies
   it onto the Actor. This requires a MovementTrait in the Definition.
 - `Disabled`: the Actor supplies the transform and is never moved by Mass;
-  a SeparationTrait still lets other units react to it.
+  selecting Separation in AvoidanceTrait still lets other units react to it.
 
 `OwnerAuthority` health uses `SetOwnerVitals` for changes from the owner's
 health system. Mass effect damage raises `OnMassVitalsChanged`, which the owner

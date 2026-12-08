@@ -8,6 +8,8 @@
 #include "Engine/World.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Logging/LogMacros.h"
+#include "Movement/MassUnitAvoidanceFragments.h"
+#include "Movement/MassUnitNavigationStateFragment.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMassbilityNavigation, Log, All);
 
@@ -157,6 +159,7 @@ bool UMassbilityNavigationSubsystem::AttachPath(FAgent& Agent, const FNavPathSha
 	if (!SegmentClear(Agent, Agent.Feet, Points[1].Location)
 		|| !SegmentClear(Agent, Points.Last().Location, Agent.ProjectedGoal)) return false;
 	Agent.Path = Path;
+	Agent.WallTime = -DBL_MAX;
 	Agent.PathGoal = Agent.ProjectedGoal;
 	Agent.Corner = 1;
 	Agent.BestDistance = MAX_flt;
@@ -268,7 +271,7 @@ void UMassbilityNavigationSubsystem::DispatchRequests()
 
 void UMassbilityNavigationSubsystem::UpdateAgent(FMassEntityHandle Entity, FMassMoveIntentFragment& Intent,
 	const UMassbilityNavMeshNavigationTrait* Config, const FMassUnitShapeData& Shape,
-	const FTransform& Transform, const FVector& Goal, float Speed, float Dt, bool bForced, FVector& OutVelocity)
+	const FTransform& Transform, const FVector& Goal, float Speed, float Dt, bool bForced, FVector& OutVelocity, bool bHoldPosition, bool bYielding)
 {
 	OutVelocity = FVector::ZeroVector;
 	if (!Config || Goal.ContainsNaN())
@@ -292,6 +295,15 @@ void UMassbilityNavigationSubsystem::UpdateAgent(FMassEntityHandle Entity, FMass
 	const bool bForcedEnded = Agent.bForced;
 	Agent.bForced = false;
 	if (bForcedEnded) { Agent.Path.Reset(); Agent.ProgressTime = Now; }
+	if (bHoldPosition) { Agent.ProgressTime = Now; Agent.YieldStartTime = -1; return; }
+	if (bYielding)
+	{
+		if (Agent.YieldStartTime < 0) Agent.YieldStartTime = Now;
+		// Brief crowd yielding is not a broken path. Bound the grace period so a
+		// permanently blocked unit still reports the existing Stuck task failure.
+		if (Now - Agent.YieldStartTime < 6.) Agent.ProgressTime = Now;
+	}
+	else Agent.YieldStartTime = -1;
 	if (Intent.bFailed || Intent.bArrived) return;
 	const bool bCanRequest = !Agent.bQueued && !Agent.QueryId && Now - Agent.LastRequestTime >= Config->RepathInterval;
 	const auto RecoverPath = [&]()
@@ -320,6 +332,11 @@ void UMassbilityNavigationSubsystem::UpdateAgent(FMassEntityHandle Entity, FMass
 	if (GoalDistance <= Intent.StopDistance + 1.f && SegmentClear(Agent, Agent.Feet, Goal))
 	{ Intent.bArrived = true; return; }
 	const float CornerTolerance = FMath::Clamp(Speed * Dt * .5f, 2.f, 15.f);
+	while (Agent.Corner + 1 < Points.Num()
+		&& FVector::Dist2D(Agent.Feet, FMath::ClosestPointOnSegment(Agent.Feet,
+			Points[Agent.Corner].Location, Points[Agent.Corner + 1].Location)) <= Config->PathDeviationDistance
+		&& SegmentClear(Agent, Agent.Feet, Points[Agent.Corner + 1].Location))
+	{ ++Agent.Corner; Agent.BestDistance = MAX_flt; }
 	// Advance only when the new segment is also traversable; this prevents corner cutting.
 	while (Agent.Corner < Points.Num() && FVector::DistSquared2D(Agent.Feet, Points[Agent.Corner].Location) <= FMath::Square(CornerTolerance))
 	{
@@ -364,4 +381,51 @@ bool UMassbilityNavigationSubsystem::ConstrainMovement(FMassEntityHandle Entity,
 	OutSafeOrigin = Agent->Origin;
 	if (!UsablePath(Agent->Path)) return FVector::DistSquared2D(Feet, Agent->Feet) < .01;
 	return SegmentClear(*Agent, Agent->Feet, Feet);
+}
+
+void UMassbilityNavigationSubsystem::UpdateAvoidanceBoundary(FMassEntityHandle Entity, FMassUnitORCAFragment& Movement, FMassUnitNavigationStateFragment& Navigation)
+{
+	Movement.NavigationWallCount = 0;
+	Navigation.bNavigationWaiting = false;
+	if (!Movement.Settings.bEnabled) return;
+	FAgent* Agent = Agents.Find(Entity);
+	if (!Agent || Agent->bForced) return;
+	Navigation.bNavigationWaiting = !UsablePath(Agent->Path);
+	const auto* Data = Cast<ARecastNavMesh>(Agent->NavData.Get());
+	if (!Data || Navigation.bNavigationWaiting) return;
+	TRACE_CPUPROFILER_EVENT_SCOPE(MassORCANavigationWalls);
+	const double Now = GetWorld()->GetTimeSeconds();
+	const float Range = Movement.Settings.NeighborDistance;
+	if (Now - Agent->WallTime > .25 + (uint32(Entity.Index) % 8) * .02
+		|| FVector::DistSquared2D(Agent->WallCenter, Agent->Feet) > FMath::Square(Range * .25f))
+	{
+		Agent->WallTime = Now; Agent->WallCenter = Agent->Feet; Agent->WallSegments.Reset();
+		TArray<FNavPoly> Polys;
+		Data->GetPolysInBox(FBox(Agent->Feet - FVector(Range, Range, 40), Agent->Feet + FVector(Range, Range, 40)), Polys, Agent->Filter);
+		// Prefer local polygons when the mesh is heavily tessellated.
+		Polys.Sort([&](const FNavPoly& A, const FNavPoly& B) { return FVector::DistSquared(A.Center, Agent->Feet) < FVector::DistSquared(B.Center, Agent->Feet); });
+		for (int32 I = 0; I < FMath::Min(Polys.Num(), 32); ++I)
+		{
+			TArray<FNavigationPortalEdge> Edges;
+			Data->GetPolyWallSegments(Polys[I].Ref, Agent->Filter, nullptr, Edges);
+			for (const auto& Edge : Edges) if (Edge.ToRef == INVALID_NAVNODEREF) Agent->WallSegments.Add(Edge);
+		}
+	}
+	struct FNearWall { double Distance; FVector2D Normal; };
+	TArray<FNearWall> Walls;
+	for (const auto& Edge : Agent->WallSegments)
+	{
+		const FVector Point = FMath::ClosestPointOnSegment(Agent->Feet, Edge.Left, Edge.Right);
+		if (FMath::Abs(Point.Z - Agent->Feet.Z) > 40) continue;
+		const FVector2D Away(Agent->Feet.X - Point.X, Agent->Feet.Y - Point.Y);
+		const double Distance = Away.Size();
+		if (Distance > Range || Distance < .01) continue;
+		// Reject boundaries belonging to a disconnected region behind another wall.
+		if (!SegmentClear(*Agent, Agent->Feet, Point)) continue;
+		Walls.Add({Distance, Away / Distance});
+	}
+	Walls.Sort([](const FNearWall& A, const FNearWall& B) { return A.Distance < B.Distance; });
+	const float Margin = 2.f + FMath::Max(0.f, Movement.Settings.Radius - Data->GetConfig().AgentRadius);
+	for (int32 I = 0; I < FMath::Min(Walls.Num(), 16); ++I)
+		Movement.NavigationWalls[Movement.NavigationWallCount++] = {Walls[I].Normal, -FMath::Max(0., Walls[I].Distance - Margin) / Movement.Settings.WallTimeHorizon};
 }

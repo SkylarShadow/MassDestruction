@@ -7,6 +7,8 @@
 #include "MassbilityNavigationSubsystem.generated.h"
 
 struct FMassUnitShapeData;
+struct FMassUnitORCAFragment;
+struct FMassUnitNavigationStateFragment;
 struct FMassNavigationStats
 {
 	uint64 Submitted = 0, CacheHits = 0, Failed = 0, Repaths = 0, StaleResults = 0;
@@ -26,8 +28,9 @@ public:
 	void UpdateAgent(FMassEntityHandle Entity, FMassMoveIntentFragment& Intent,
 		const UMassbilityNavMeshNavigationTrait* Config, const FMassUnitShapeData& Shape,
 		const FTransform& Transform, const FVector& Goal, float Speed, float Dt,
-		bool bForced, FVector& OutVelocity);
+		bool bForced, FVector& OutVelocity, bool bHoldPosition = false, bool bYielding = false);
 	void DispatchRequests();
+	void UpdateAvoidanceBoundary(FMassEntityHandle Entity, FMassUnitORCAFragment& Movement, FMassUnitNavigationStateFragment& Navigation);
 	/** Validate the final displacement including separation and collision sliding. Forced movement bypasses this. */
 	bool ConstrainMovement(FMassEntityHandle Entity, const FVector& Feet, FVector& OutSafeOrigin) const;
 	const FMassNavigationStats& GetStats() const { return Stats; }
@@ -52,6 +55,10 @@ private:
 		FNavAgentProperties Properties;
 		FSharedConstNavQueryFilter Filter;
 		FNavPathSharedPtr Path;
+		TArray<FNavigationPortalEdge> WallSegments;
+		FVector WallCenter = FVector::ZeroVector;
+		double WallTime = -DBL_MAX;
+		double YieldStartTime = -1;
 		EMassNavigationFailure Failure = EMassNavigationFailure::None;
 	};
 	struct FRequest { FMassEntityHandle Entity; uint64 Revision = 0; };

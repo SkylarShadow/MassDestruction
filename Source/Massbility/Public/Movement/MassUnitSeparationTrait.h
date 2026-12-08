@@ -3,10 +3,11 @@
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
 #include "Movement/MassUnitSeparation.h"
+#include "Movement/MassUnitAvoidanceTrait.h"
 #include "MassUnitSeparationTrait.generated.h"
 
 UCLASS(EditInlineNew, DefaultToInstanced, BlueprintType)
-class MASSBILITY_API UMassUnitSeparationTrait : public UObject
+class MASSBILITY_API UMassUnitSeparationTrait : public UMassUnitAvoidanceTrait
 {
 	GENERATED_BODY()
 public:

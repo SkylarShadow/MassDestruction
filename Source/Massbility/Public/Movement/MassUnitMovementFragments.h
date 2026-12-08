@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "MassEntityTypes.h"
 #include "Engine/EngineTypes.h"
-#include "Movement/MassUnitSeparation.h"
 #include "MassUnitMovementFragments.generated.h"
 
 /** Physical sweep shape, separate from the query-only weapon hit shape. */
@@ -12,8 +11,6 @@ struct MASSBILITY_API FMassUnitMovementFragment : public FMassFragment
 {
 	GENERATED_BODY()
 	FVector Velocity = FVector::ZeroVector;
-	FMassUnitSeparationData Separation;
-	FVector SeparationVelocity = FVector::ZeroVector;
 	FVector DesiredVelocity = FVector::ZeroVector;
 	FVector DesiredDelta = FVector::ZeroVector;
 	/** Includes the last forced step, even when its active state was cleared during movement. */

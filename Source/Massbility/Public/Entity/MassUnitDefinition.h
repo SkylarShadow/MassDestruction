@@ -16,6 +16,7 @@ class UMassUnitMovementTrait;
 class UMassUnitShapeTrait;
 class UMassUnitSeparationTrait;
 class UMassUnitNavigationTrait;
+class UMassUnitAvoidanceTrait;
 
 USTRUCT(BlueprintType)
 struct FMassAttributeInitialValue
@@ -36,6 +37,8 @@ class MASSBILITY_API UMassUnitDefinition : public UPrimaryDataAsset
 	GENERATED_BODY()
 
 public:
+	virtual void PostLoad() override;
+	const UMassUnitAvoidanceTrait* GetAvoidanceTrait() const;
 	const UMassUnitBehaviorTrait* GetBehaviorTrait() const { return BehaviorTrait; }
 	const TArray<TObjectPtr<UMassAttributeSet>>& GetAttributeSets() const { return AttributeSets; }
 	const TArray<FMassAttributeInitialValue>& GetInitialAttributeValues() const { return InitialAttributeValues; }
@@ -97,8 +100,11 @@ private:
 	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Navigation", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitNavigationTrait> NavigationTrait;
 
-	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
+	UPROPERTY(Instanced)
 	TObjectPtr<UMassUnitSeparationTrait> SeparationTrait;
+
+	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category="Massbility|Avoidance", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UMassUnitAvoidanceTrait> AvoidanceTrait;
     
 	UPROPERTY(EditDefaultsOnly, Instanced, BlueprintReadOnly, Category = "Massbility|Movement", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UMassUnitShapeTrait> MovementShape;
