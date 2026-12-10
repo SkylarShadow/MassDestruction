@@ -16,6 +16,22 @@
 #include "MassAIHelpers.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
+namespace
+{
+void BuildORCAWallConstraints(const FMassLocalNavigationBoundary& Boundary, FMassUnitORCAFragment& ORCA)
+{
+	ORCA.NavigationWallCount = 0;
+	if (Boundary.Status != EMassNavigationBoundaryStatus::Ready || !ORCA.Settings.bEnabled) return;
+	const float Margin = 2.f + FMath::Max(0.f, ORCA.Settings.Radius - Boundary.AgentRadius);
+	for (int32 I = 0; I < FMath::Min(Boundary.Segments.Num(), 16); ++I)
+	{
+		const auto& Wall = Boundary.Segments[I];
+		ORCA.NavigationWalls[ORCA.NavigationWallCount++] = {
+			Wall.AwayNormal, -FMath::Max(0., Wall.Distance - Margin) / ORCA.Settings.WallTimeHorizon};
+	}
+}
+}
+
 UMassbilityNavigationProcessor::UMassbilityNavigationProcessor() : Query(*this)
 {
 	bAutoRegisterWithProcessingPhases = true;
@@ -97,8 +113,10 @@ void UMassbilityNavigationProcessor::Execute(FMassEntityManager& Manager, FMassE
 					FMath::Max(0.f, Vitals[It].MoveSpeed) * Move.SpeedScale, Dt, Forced[It].bActive, Inputs[It].DesiredVelocity,
 					!ORCAs.IsEmpty() && ORCAs[It].Settings.bEnabled && (Abilities[It].ActiveInstanceId != 0 || EnumHasAnyFlags(States[It].StateFlags, EMassStateFlags::MovementBlocked)),
 					!Avoidance.IsEmpty() && Avoidance[It].bAvoidanceYielding);
-				if (!ORCAs.IsEmpty() && !Navigation.IsEmpty())
-					Nav->UpdateAvoidanceBoundary(Entity, ORCAs[It], Navigation[It]);
+				if (!Navigation.IsEmpty())
+					Navigation[It].bNavigationWaiting = Nav->GetBoundaryStatus(Entity) == EMassNavigationBoundaryStatus::WaitingForPath;
+				if (!ORCAs.IsEmpty() && ORCAs[It].Settings.bEnabled)
+					BuildORCAWallConstraints(Nav->GetLocalNavigationBoundary(Entity, ORCAs[It].Settings.NeighborDistance), ORCAs[It]);
 			}
 		});
 	}

@@ -2,13 +2,12 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "Mass/EntityHandle.h"
 #include "NavigationData.h"
+#include "Navigation/MassNavigationBoundary.h"
 #include "Behavior/MassAIFragments.h"
 #include "Navigation/MassbilityNavMeshNavigationTrait.h"
 #include "MassbilityNavigationSubsystem.generated.h"
 
 struct FMassUnitShapeData;
-struct FMassUnitORCAFragment;
-struct FMassUnitNavigationStateFragment;
 struct FMassNavigationStats
 {
 	uint64 Submitted = 0, CacheHits = 0, Failed = 0, Repaths = 0, StaleResults = 0;
@@ -30,7 +29,8 @@ public:
 		const FTransform& Transform, const FVector& Goal, float Speed, float Dt,
 		bool bForced, FVector& OutVelocity, bool bHoldPosition = false, bool bYielding = false);
 	void DispatchRequests();
-	void UpdateAvoidanceBoundary(FMassEntityHandle Entity, FMassUnitORCAFragment& Movement, FMassUnitNavigationStateFragment& Navigation);
+	EMassNavigationBoundaryStatus GetBoundaryStatus(FMassEntityHandle Entity) const;
+	FMassLocalNavigationBoundary GetLocalNavigationBoundary(FMassEntityHandle Entity, float QueryRadius);
 	/** Validate the final displacement including separation and collision sliding. Forced movement bypasses this. */
 	bool ConstrainMovement(FMassEntityHandle Entity, const FVector& Feet, FVector& OutSafeOrigin) const;
 	const FMassNavigationStats& GetStats() const { return Stats; }
@@ -56,6 +56,8 @@ private:
 		FSharedConstNavQueryFilter Filter;
 		FNavPathSharedPtr Path;
 		TArray<FNavigationPortalEdge> WallSegments;
+		TArray<FMassNavigationBoundarySegment> VisibleWalls;
+		float WallRange = 0;
 		FVector WallCenter = FVector::ZeroVector;
 		double WallTime = -DBL_MAX;
 		double YieldStartTime = -1;

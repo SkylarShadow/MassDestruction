@@ -40,6 +40,7 @@ It does not depend on the RVO2-UE Actor component or its attack/position simulat
 ## Walls, congestion and limits
 
 While Navigate To owns a valid path, navigation supplies nearby NavMesh wall segments. The cache refreshes after movement or roughly 0.25–0.39 s.
+Navigation exposes a borrowed read-only view of visible boundary geometry. The navigation processor converts it immediately into ORCA constraints; the subsystem has no ORCA dependency. Visible-wall storage is reused per agent, and the view must not survive a service mutation.
 The boundary has already been eroded by the NavMesh agent radius; only additional avoidance radius and a small margin are applied.
 Wall constraints are conservative half-planes derived from nearby segments, not the complete RVO2 static polygon obstacle solver.
 The final existing world collision and NavMesh boundary check remain authoritative. Direct Move without navigation has world collision but does not acquire these NavMesh wall constraints.
@@ -50,7 +51,7 @@ Infeasible constraint sets yield with zero horizontal velocity. Initial severe o
 Congestion can still occur when many units target the same occupied point. Brief ORCA yielding gets a bounded six-second grace period, after which normal navigation stuck retries/failure apply.
 Visible later path corners can be selected early to reduce exact-corner convergence.
 
-Use Insights scopes MassORCAAvoidance and MassORCANavigationWalls alongside movement/collision scopes.
+Use Insights scopes MassORCAAvoidance and MassNavigationLocalBoundary alongside movement/collision scopes.
 Full 2000-unit map profiling is still required; passing small automated scenarios is not a frame-rate guarantee.
 
 Automation: Massbility.Movement.ORCA (head-on clearance, wall constraints, infeasibility, legacy migration, active ability hold, forced bypass).

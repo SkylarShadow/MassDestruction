@@ -8,8 +8,6 @@
 #include "Engine/World.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Logging/LogMacros.h"
-#include "Movement/MassUnitAvoidanceFragments.h"
-#include "Movement/MassUnitNavigationStateFragment.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMassbilityNavigation, Log, All);
 
@@ -383,22 +381,30 @@ bool UMassbilityNavigationSubsystem::ConstrainMovement(FMassEntityHandle Entity,
 	return SegmentClear(*Agent, Agent->Feet, Feet);
 }
 
-void UMassbilityNavigationSubsystem::UpdateAvoidanceBoundary(FMassEntityHandle Entity, FMassUnitORCAFragment& Movement, FMassUnitNavigationStateFragment& Navigation)
+EMassNavigationBoundaryStatus UMassbilityNavigationSubsystem::GetBoundaryStatus(FMassEntityHandle Entity) const
 {
-	Movement.NavigationWallCount = 0;
-	Navigation.bNavigationWaiting = false;
-	if (!Movement.Settings.bEnabled) return;
+	const FAgent* Agent = Agents.Find(Entity);
+	if (!Agent || Agent->bForced) return EMassNavigationBoundaryStatus::Unavailable;
+	if (!UsablePath(Agent->Path)) return EMassNavigationBoundaryStatus::WaitingForPath;
+	return Agent->NavData.IsValid() ? EMassNavigationBoundaryStatus::Ready : EMassNavigationBoundaryStatus::Unavailable;
+}
+
+FMassLocalNavigationBoundary UMassbilityNavigationSubsystem::GetLocalNavigationBoundary(FMassEntityHandle Entity, float QueryRadius)
+{
+	FMassLocalNavigationBoundary Result;
+	Result.Status = GetBoundaryStatus(Entity);
+	if (Result.Status != EMassNavigationBoundaryStatus::Ready) return Result;
 	FAgent* Agent = Agents.Find(Entity);
-	if (!Agent || Agent->bForced) return;
-	Navigation.bNavigationWaiting = !UsablePath(Agent->Path);
 	const auto* Data = Cast<ARecastNavMesh>(Agent->NavData.Get());
-	if (!Data || Navigation.bNavigationWaiting) return;
-	TRACE_CPUPROFILER_EVENT_SCOPE(MassORCANavigationWalls);
+	if (!Data || !FMath::IsFinite(QueryRadius) || QueryRadius <= 0)
+	{ Result.Status = EMassNavigationBoundaryStatus::Unavailable; return Result; }
+	TRACE_CPUPROFILER_EVENT_SCOPE(MassNavigationLocalBoundary);
 	const double Now = GetWorld()->GetTimeSeconds();
-	const float Range = Movement.Settings.NeighborDistance;
-	if (Now - Agent->WallTime > .25 + (uint32(Entity.Index) % 8) * .02
+	const float Range = QueryRadius;
+	if (Agent->WallRange != Range || Now - Agent->WallTime > .25 + (uint32(Entity.Index) % 8) * .02
 		|| FVector::DistSquared2D(Agent->WallCenter, Agent->Feet) > FMath::Square(Range * .25f))
 	{
+		Agent->WallRange = Range;
 		Agent->WallTime = Now; Agent->WallCenter = Agent->Feet; Agent->WallSegments.Reset();
 		TArray<FNavPoly> Polys;
 		Data->GetPolysInBox(FBox(Agent->Feet - FVector(Range, Range, 40), Agent->Feet + FVector(Range, Range, 40)), Polys, Agent->Filter);
@@ -411,8 +417,8 @@ void UMassbilityNavigationSubsystem::UpdateAvoidanceBoundary(FMassEntityHandle E
 			for (const auto& Edge : Edges) if (Edge.ToRef == INVALID_NAVNODEREF) Agent->WallSegments.Add(Edge);
 		}
 	}
-	struct FNearWall { double Distance; FVector2D Normal; };
-	TArray<FNearWall> Walls;
+	auto& Walls = Agent->VisibleWalls;
+	Walls.Reset();
 	for (const auto& Edge : Agent->WallSegments)
 	{
 		const FVector Point = FMath::ClosestPointOnSegment(Agent->Feet, Edge.Left, Edge.Right);
@@ -422,10 +428,10 @@ void UMassbilityNavigationSubsystem::UpdateAvoidanceBoundary(FMassEntityHandle E
 		if (Distance > Range || Distance < .01) continue;
 		// Reject boundaries belonging to a disconnected region behind another wall.
 		if (!SegmentClear(*Agent, Agent->Feet, Point)) continue;
-		Walls.Add({Distance, Away / Distance});
+		Walls.Add({Edge.Left, Edge.Right, Distance, Away / Distance});
 	}
-	Walls.Sort([](const FNearWall& A, const FNearWall& B) { return A.Distance < B.Distance; });
-	const float Margin = 2.f + FMath::Max(0.f, Movement.Settings.Radius - Data->GetConfig().AgentRadius);
-	for (int32 I = 0; I < FMath::Min(Walls.Num(), 16); ++I)
-		Movement.NavigationWalls[Movement.NavigationWallCount++] = {Walls[I].Normal, -FMath::Max(0., Walls[I].Distance - Margin) / Movement.Settings.WallTimeHorizon};
+	Walls.Sort([](const FMassNavigationBoundarySegment& A, const FMassNavigationBoundarySegment& B) { return A.Distance < B.Distance; });
+	Result.AgentRadius = Data->GetConfig().AgentRadius;
+	Result.Segments = MakeArrayView(Walls);
+	return Result;
 }

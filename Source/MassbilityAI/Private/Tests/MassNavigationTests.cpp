@@ -183,6 +183,10 @@ bool FMassNavigationScaleTest::RunTest(const FString&)
 	if (!TestTrue(TEXT("Async full path received"), Service->Agents[Entity].Path.IsValid()))
 	{ AddError(FString::Printf(TEXT("Failure code: %d"), int32(Service->Agents[Entity].Failure))); return false; }
 	TestTrue(TEXT("Wall creates intermediate corners"), Service->Agents[Entity].Path->GetPathPoints().Num() > 2);
+	const auto Boundary = Service->GetLocalNavigationBoundary(Entity, 1000.f);
+	TestTrue(TEXT("Path exposes generic boundary geometry"), Boundary.Status == EMassNavigationBoundaryStatus::Ready && !Boundary.Segments.IsEmpty());
+	TestTrue(TEXT("Boundary reports mesh agent radius"), Boundary.AgentRadius > 0);
+	TestTrue(TEXT("Invalid boundary radius is unavailable"), Service->GetLocalNavigationBoundary(Entity, 0).Status == EMassNavigationBoundaryStatus::Unavailable);
 	FVector Safe;
 	TestFalse(TEXT("Final movement cannot cross wall"), Service->ConstrainMovement(Entity, Goal, Safe));
 	const auto Path = Service->Agents[Entity].Path;
