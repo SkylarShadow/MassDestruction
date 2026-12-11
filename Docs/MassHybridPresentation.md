@@ -1,7 +1,7 @@
 # 混合动画表现：代码与资源接入
 
 在单位定义的 Visual Trait 中选择 Hybrid Skeletal / Niagara VAT。
-Clips 必须填写 Idle、Move、Attack、Hit、Death。Idle/Move 通常循环，Hit/Death 不循环。
+Animations 使用 GameplayTag → FMassVisualClip 映射。Animation.Idle、Animation.Move、Animation.Death 必填；Animation.Attack、Animation.Hit 可选。可加入任意自定义动画 Tag。Idle/Move 通常循环，Death 必须不循环。
 Sequence 指定近景动画，VATAnimationIndex 指向同一动画的烘焙条目；Duration 是统一播放时长。
 配置 SkeletalMesh 后所有 Sequence 必须使用相同 Skeleton。模型和动画应为原地动画。
 配置运行时只读；修改后重新启动 PIE。资源校验失败会记录一次错误并停止提交该配置。
@@ -18,11 +18,11 @@ GetSocketWorldTransform 可查询已分配骨骼组件的真实骨骼挂点；�
 
 ## 动画时序
 
-优先级为死亡、受击、活动能力、移动、待机。当前所有能力映射通用 Attack，后续可扩展 AbilityTag 映射。
+死亡是终止状态，清除覆盖请求并拒绝新请求。其他动作使用每条动画配置的 Priority 仲裁：高优先级覆盖、同优先级新动作替换、低优先级拒绝。基础动作为当前 Idle/Move；最多一个覆盖动作，不做暂停堆栈，不恢复被替换的旧请求。
 攻击和死亡时间锚定模拟 tick；运动动画按实际速度/参考速度调整速率。
-两种后端共用播放记录，切换不会从零重播。骨骼通过两个 SequenceEvaluator 混合，旧动画保持退出时姿势。
+两种后端共用整数 AnimationId 与播放记录，切换不会从零重播。Tag 注册时编译为当前 Trait 的共享表索引，不占用单位 RuntimeTagMask。骨骼通过两个 SequenceEvaluator 混合，旧动画保持退出时姿势；切入时使用目标动画的 BlendSeconds。
 SequenceEvaluator 使用显式时间，不触发 AnimNotify，不提取 RootMotion。命中仍由 Mass Ability 事件执行。
-受击通过血量下降和 DamageTick 检测；同 tick 多次命中合并为一次视觉反馈。
+受击通过血量下降和 DamageTick 检测，并请求可选的 Animation.Hit。新活动能力在没有显式覆盖请求时请求可选 Animation.Attack；能力结束仅取消自己持有的句柄。被受击打断后不会恢复旧攻击。自动检测只是兼容入口，扩展动作应显式调用 RequestAnimation。
 瞬时能力若在表现采样前已经结束，不保证播放 Attack；要覆盖这种情况需要补充能力表现事件流。
 表现一直隐藏也会推进动画状态。死亡模型保留到模拟销毁实体，Dying/Dead 时长必须足够容纳动画。
 
@@ -57,6 +57,31 @@ HitFX/DeathFX 自动将事件位置排队；也可以从游戏线程调用 Queue
 
 ## 验证边界
 
-自动化测试 Massbility.Presentation.HybridPlayback 验证速率、状态切换、重播、循环和末帧保持。
+自动化测试 HybridPlayback / HybridLifecycle / HybridRequests 覆盖播放时间、生命周期、优先级、重复请求、旧句柄误取消、循环/非循环结束、自定义语义、恢复当前基础动作及死亡拒绝请求。
 仍需编辑器资源验收：同一单位在骨骼/VAT 间切换；攻击与命中同步；连续受击；死亡保留；删除/重生；停止 PIE；预算缩减。
 尚未提供可直接运行的 Niagara/VAT 示例资产，未宣称一万单位性能达标。
+
+## 可扩展动画请求
+
+每条动画配置包含 Priority（默认 10）、BlendSeconds（默认 0.15 秒）、bRestartOnRepeat（默认 true）。
+请求和取消须在游戏线程调用：
+
+```cpp
+FMassAnimationRequestHandle Handle = Presentation->RequestAnimation(Entity, AnimationTag);
+// Ability/StateTree 自行保存句柄；生命周期结束时只取消自己的请求。
+Presentation->CancelAnimation(Entity, Handle);
+```
+
+也提供同名蓝图节点。无效句柄 Value=0 表示请求被拒绝。
+未知 Tag、无效/死亡实体、较低优先级、同 Tag 禁止重播均拒绝，不改变当前播放。
+同 Tag 禁止重播时不返还旧句柄；否则新调用方会获得取消旧调用方动作的权限。
+非循环动作按 Duration/PlayRate 自动结束；循环动作持续到主动取消、被替换或死亡。
+结束后重新按当前移动状态选择 Idle/Move。不要每帧重复请求：在动作开始时请求，保存句柄。
+取消已过期、已被覆盖、其他实体的句柄均不影响当前动作。句柄在当前 World 内单调生成，不作为网络标识。
+动画请求不能通过请求 Animation.Death 伪造死亡；死亡由模拟生命周期驱动。
+角色出生后、第一次表现提交之前即可请求；实例需为使用 Hybrid Trait 的 Mass 单位。
+
+旧 enum Clips 仅保留为序列化迁移字段，不在详情面板显示。PostLoad 把旧五状态映射为原生 Tag，
+保留 Sequence/VAT/时长等数据，将旧全局 BlendSeconds 复制到每条配置，Hit 优先级设为20、Attack为10。
+已存在的新 Tag 配置优先，迁移不会覆盖它。打开旧资产后保存以写入新映射。
+资源配置在注册后视为只读，修改后重新启动 PIE。

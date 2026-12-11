@@ -1,6 +1,12 @@
 #include "MassHybridPresentationSubsystem.h"
 #include "Animation/AnimSequence.h"
 #include "MassVisualAnimInstance.h"
+#include "MassEntitySubsystem.h"
+#include "MassEntityManager.h"
+#include "Core/MassRuntimeSubsystem.h"
+#include "Entity/MassFragments.h"
+#include "Entity/MassUnitDefinition.h"
+#include "Agent/MassUnitAgentFragments.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -8,7 +14,7 @@
 #include "NiagaraDataInterfaceArrayFunctionLibrary.h"
 
 //推进动画
-void FMassVisualPlayback::Advance(EMassVisualAnimation Desired, float Delta, float Rate, bool bRestart)
+void FMassVisualPlayback::Advance(int32 Desired, float Delta, float Rate, bool bRestart)
 {
     Delta = FMath::Max(0.f, Delta);
     if (!bInitialized || Desired != State || bRestart)
@@ -85,49 +91,54 @@ void UMassHybridPresentationSubsystem::Submit(FMassEntityHandle Entity, const UM
     float AbilityAge, float DeathAge)
 {
     check(IsInGameThread());
-    if (InvalidTraits.Contains(&Trait)) return;
-    if (!ValidTraits.Contains(&Trait))
-    {
-        FString Error;
-        if (!Trait.Validate(Error))
-        { UE_LOG(LogTemp, Error, TEXT("Hybrid visual %s: %s"), *Trait.GetPathName(), *Error); InvalidTraits.Add(&Trait); return; }
-        ValidTraits.Add(&Trait);
-    }
-    
-    // 更新播放状态
+    const auto* Config = Compile(Trait);
+    if (!Config) return;
     auto& Entry = Entries.FindOrAdd(Entity);
     if (Entry.Trait != &Trait)
     { Release(Entry); Entry = FMassHybridVisualEntry(); Entry.Trait = const_cast<UMassHybridVisualTrait*>(&Trait); }
     Entry.bSeen = true;
-    
-    //死亡 > 受击 > 活动能力 > 移动 > 待机
-    if (bDead && Entry.Playback.State != EMassVisualAnimation::Death)
-        QueueBurst(Trait.DeathFX, Transform.GetLocation());
+    const double Now = GetWorld()->GetTimeSeconds();
+    const int32 DeathId = Config->Find(MassVisualTags::Death);
+    const int32 MoveId = Config->Find(MassVisualTags::Move);
+    const int32 IdleId = Config->Find(MassVisualTags::Idle);
+    if (bDead && !Entry.bTerminal) QueueBurst(Trait.DeathFX, Transform.GetLocation());
+    Entry.bTerminal |= bDead;
     const bool bNewHit = Entry.Playback.bInitialized && Health < Entry.LastHealth && DamageTick != Entry.DamageTick;
-    if (bNewHit) 
-        QueueBurst(Trait.HitFX, Transform.GetLocation());
-    
-    EMassVisualAnimation Desired = Speed > Trait.MoveThreshold ? EMassVisualAnimation::Move : EMassVisualAnimation::Idle;
-    const FMassVisualClip& Hit = Trait.Clips.FindChecked(EMassVisualAnimation::Hit);
-    if (AbilityInstance) 
-        Desired = EMassVisualAnimation::Attack;
-    if (bNewHit || (Entry.Playback.State == EMassVisualAnimation::Hit && Entry.Playback.Time < Hit.Duration))
-        Desired = EMassVisualAnimation::Hit;
-    if (bDead) Desired = EMassVisualAnimation::Death;
-    const auto& Clip = Trait.Clips.FindChecked(Desired);
-    
-    float Rate = Clip.PlayRate;
-    if (Desired == EMassVisualAnimation::Move) Rate *= FMath::Clamp(Speed / Trait.ReferenceMoveSpeed, .1f, 4.f);
-    Entry.Playback.Advance(Desired, Delta, Rate, (bNewHit && !bDead) ||
-        (Desired == EMassVisualAnimation::Attack && AbilityInstance != Entry.AbilityInstance));
-    if (Desired == EMassVisualAnimation::Attack) 
-        Entry.Playback.Time = AbilityAge * Clip.PlayRate;
-    if (Desired == EMassVisualAnimation::Death) 
-        Entry.Playback.Time = DeathAge * Clip.PlayRate;
-    
+    if (bNewHit) QueueBurst(Trait.HitFX, Transform.GetLocation());
+
+    const FMassVisualClip* Active = Config->Clips.IsValidIndex(Entry.Override.AnimationId)
+        ? &Config->Clips[Entry.Override.AnimationId] : nullptr;
+    Entry.Override.Expire(Active, Now);
+    if (Entry.bTerminal) Entry.Override = {};
+    else
+    {
+        if (AbilityInstance != Entry.AbilityInstance)
+        {
+            Entry.Override.Cancel(Entry.AutomaticAbility);
+            Entry.AutomaticAbility = {};
+            // Explicit requests take precedence over the optional legacy ability fallback.
+            if (AbilityInstance && !Entry.Override.Handle.IsValid())
+            {
+                Entry.AutomaticAbility = RequestInternal(Entry, *Config, Config->Find(MassVisualTags::Attack), Now);
+                if (Entry.AutomaticAbility.IsValid()) Entry.Override.StartedAt = Now - AbilityAge;
+            }
+        }
+        if (bNewHit) RequestInternal(Entry, *Config, Config->Find(MassVisualTags::Hit), Now);
+    }
+    int32 Desired = Speed > Trait.MoveThreshold ? MoveId : IdleId;
+    if (Entry.Override.Handle.IsValid()) Desired = Entry.Override.AnimationId;
+    if (Entry.bTerminal) Desired = DeathId;
+    const auto& Clip = Config->Clips[Desired];
+    const int64 RequestId = Entry.Override.Handle.Value;
+    const float Rate = Clip.PlayRate * (Desired == MoveId && !RequestId
+        ? FMath::Clamp(Speed / Trait.ReferenceMoveSpeed, .1f, 4.f) : 1.f);
+    Entry.Playback.Advance(Desired, Delta, Rate, RequestId != Entry.PlayedRequest && RequestId != 0);
+    if (RequestId) Entry.Playback.Time = float(FMath::Max(0.0, Now - Entry.Override.StartedAt)) * Clip.PlayRate;
+    if (Entry.bTerminal) Entry.Playback.Time = DeathAge * Clip.PlayRate;
+    Entry.PlayedRequest = RequestId;
     Entry.AbilityInstance = AbilityInstance; Entry.DamageTick = DamageTick; Entry.LastHealth = Health;
     const float Time = FMassVisualPlayback::SampleTime(Entry.Playback.Time, Clip.Duration, Clip.bLoop);
-    
+
     // 选择模式
     EMassVisualMode Mode = bOverride ? OverrideMode : Trait.DefaultMode;
     if (Entry.bModeOverride) Mode = Entry.Mode;
@@ -163,12 +174,12 @@ void UMassHybridPresentationSubsystem::Submit(FMassEntityHandle Entity, const UM
             C->SetWorldTransform(VisualTransform);
             if (auto* Anim = Cast<UMassVisualAnimInstance>(C->GetAnimInstance()))
             {
-                const auto& Prev = Trait.Clips.FindChecked(Entry.Playback.PreviousState);
+                const auto& Prev = Config->Clips[Entry.Playback.PreviousState];
                 Anim->Current = Clip.Sequence; Anim->Previous = Prev.Sequence;
                 Anim->CurrentTime = Time / Clip.Duration * Clip.Sequence->GetPlayLength();
                 Anim->PreviousTime = FMassVisualPlayback::SampleTime(Entry.Playback.PreviousTime, Prev.Duration, Prev.bLoop)
                     / Prev.Duration * Prev.Sequence->GetPlayLength();
-                Anim->Weight = Trait.BlendSeconds > 0 ? FMath::Clamp(Entry.Playback.BlendElapsed / Trait.BlendSeconds, 0.f, 1.f) : 1.f;
+                Anim->Weight = Clip.BlendSeconds > 0 ? FMath::Clamp(Entry.Playback.BlendElapsed / Clip.BlendSeconds, 0.f, 1.f) : 1.f;
             }
         }
     }
@@ -186,12 +197,12 @@ void UMassHybridPresentationSubsystem::Submit(FMassEntityHandle Entity, const UM
             B.Component->SetTickGroup(TG_PostPhysics);
             B.Component->RegisterComponent();
         }
-        const auto& Previous = Trait.Clips.FindChecked(Entry.Playback.PreviousState);
+        const auto& Previous = Config->Clips[Entry.Playback.PreviousState];
         B.Positions.Add(VisualTransform.GetLocation()); B.Scales.Add(VisualTransform.GetScale3D());
         B.Rotations.Add(VisualTransform.GetRotation()); B.Animations.Add(Clip.VATAnimationIndex);
         B.PreviousAnimations.Add(Previous.VATAnimationIndex); B.Times.Add(Time);
         B.PreviousTimes.Add(FMassVisualPlayback::SampleTime(Entry.Playback.PreviousTime, Previous.Duration, Previous.bLoop));
-        B.Blends.Add(Trait.BlendSeconds > 0 ? FMath::Clamp(Entry.Playback.BlendElapsed / Trait.BlendSeconds, 0.f, 1.f) : 1.f);
+        B.Blends.Add(Clip.BlendSeconds > 0 ? FMath::Clamp(Entry.Playback.BlendElapsed / Clip.BlendSeconds, 0.f, 1.f) : 1.f);
     }
 }
 void UMassHybridPresentationSubsystem::EndFrame()
@@ -256,7 +267,7 @@ void UMassHybridPresentationSubsystem::Deinitialize()
     for (auto& Pair : Batches) if (IsValid(Pair.Value.Component)) Pair.Value.Component->DestroyComponent();
     for (auto& Pair : BurstBatches) if (IsValid(Pair.Value.Component)) Pair.Value.Component->DestroyComponent();
     BurstBatches.Reset();
-    Entries.Reset(); Pool.Reset(); Batches.Reset(); InvalidTraits.Reset(); ValidTraits.Reset();
+    Entries.Reset(); Pool.Reset(); Batches.Reset(); Compiled.Reset(); InvalidTraits.Reset(); ValidTraits.Reset();
     if (IsValid(Owner)) Owner->Destroy(); Owner = nullptr;
     Super::Deinitialize();
 }

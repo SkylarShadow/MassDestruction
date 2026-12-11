@@ -7,15 +7,46 @@
 class USkeletalMeshComponent;
 class UNiagaraComponent;
 
+USTRUCT(BlueprintType)
+struct MASSBILITYPRESENTATION_API FMassAnimationRequestHandle
+{
+    GENERATED_BODY()
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Animation")
+    int64 Value = 0;
+    bool IsValid() const { return Value != 0; }
+};
+
+/** A single override; displaced requests are discarded, never stacked. */
+struct MASSBILITYPRESENTATION_API FMassAnimationOverride
+{
+    int32 AnimationId = INDEX_NONE;
+    FMassAnimationRequestHandle Handle;
+    double StartedAt = 0;
+    bool Request(int32 Id, const FMassVisualClip& Clip, const FMassVisualClip* ActiveClip,
+        FMassAnimationRequestHandle NewHandle, double Now);
+    bool Cancel(FMassAnimationRequestHandle RequestHandle);
+    void Expire(const FMassVisualClip* Clip, double Now);
+};
+
+USTRUCT()
+struct FMassCompiledVisualAnimations
+{
+    GENERATED_BODY()
+    UPROPERTY(Transient) TObjectPtr<UMassHybridVisualTrait> Trait;
+    UPROPERTY(Transient) TArray<FMassVisualClip> Clips;
+    TMap<FGameplayTag, int32> Ids;
+    int32 Find(FGameplayTag Tag) const { const int32* Id = Ids.Find(Tag); return Id ? *Id : INDEX_NONE; }
+};
+
 /** Pure presentation time. Modes never reset it or drive gameplay events. */
 // 动画时间、过渡进度
 struct MASSBILITYPRESENTATION_API FMassVisualPlayback
 {
-    EMassVisualAnimation State = EMassVisualAnimation::Idle;
-    EMassVisualAnimation PreviousState = EMassVisualAnimation::Idle;
+    int32 State = INDEX_NONE;
+    int32 PreviousState = INDEX_NONE;
     float Time = 0, PreviousTime = 0, BlendElapsed = 0;
     bool bInitialized = false;
-    void Advance(EMassVisualAnimation Desired, float Delta, float Rate, bool bRestart);
+    void Advance(int32 Desired, float Delta, float Rate, bool bRestart);
     static float SampleTime(float Time, float Duration, bool bLoop);
 };
 
@@ -27,6 +58,10 @@ struct FMassHybridVisualEntry
     UPROPERTY(Transient) TObjectPtr<UMassHybridVisualTrait> Trait;
     UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> Skeletal;
     FMassVisualPlayback Playback;
+    FMassAnimationOverride Override;
+    FMassAnimationRequestHandle AutomaticAbility;
+    int64 PlayedRequest = 0;
+    bool bTerminal = false;
     uint32 AbilityInstance = 0, DamageTick = 0;
     float LastHealth = 0;
     bool bSeen = false;
@@ -59,6 +94,11 @@ public:
     void SetModeOverride(bool bEnabled, EMassVisualMode Mode);
     UFUNCTION(BlueprintCallable, Category="Mass|Presentation")
     void SetSkeletalBudget(int32 MaxComponents);
+    /** Unknown tag, lower priority, forbidden repeat or dead/invalid entity returns an invalid handle. Game thread only. */
+    UFUNCTION(BlueprintCallable, Category="Mass|Animation")
+    FMassAnimationRequestHandle RequestAnimation(FMassEntityHandle Entity, FGameplayTag AnimationTag);
+    UFUNCTION(BlueprintCallable, Category="Mass|Animation")
+    bool CancelAnimation(FMassEntityHandle Entity, FMassAnimationRequestHandle Handle);
     /** Returns false until the unit has been submitted by the presentation processor. */
     UFUNCTION(BlueprintCallable, Category="Mass|Presentation")
     bool SetUnitMode(FMassEntityHandle Entity, bool bEnabled, EMassVisualMode Mode);
@@ -75,6 +115,11 @@ public:
     void EndFrame();
 private:
     friend class FMassHybridLifecycleTest;
+    friend class FMassHybridRequestsTest;
+    FMassCompiledVisualAnimations* Compile(const UMassHybridVisualTrait& Trait);
+    FMassHybridVisualEntry* ResolveEntry(FMassEntityHandle Entity);
+    FMassAnimationRequestHandle RequestInternal(FMassHybridVisualEntry& Entry, const FMassCompiledVisualAnimations& Config,
+        int32 AnimationId, double Now);
     void Release(FMassHybridVisualEntry& Entry);
     AActor* GetVisualOwner();
     UPROPERTY(Transient) TObjectPtr<AActor> Owner;
@@ -82,10 +127,12 @@ private:
     UPROPERTY(Transient) TArray<TObjectPtr<USkeletalMeshComponent>> Pool;
     UPROPERTY(Transient) TMap<TObjectPtr<UMassHybridVisualTrait>, FMassVATBatch> Batches;
     UPROPERTY(Transient) TMap<TObjectPtr<UNiagaraSystem>, FMassVATBatch> BurstBatches;
+    UPROPERTY(Transient) TMap<TObjectPtr<UMassHybridVisualTrait>, FMassCompiledVisualAnimations> Compiled;
     TSet<const UMassHybridVisualTrait*> InvalidTraits;
     TSet<const UMassHybridVisualTrait*> ValidTraits;
     bool bOverride = false;
     EMassVisualMode OverrideMode = EMassVisualMode::NiagaraVAT;
     int32 SkeletalBudget = 100;
     int32 SkeletalCount = 0;
+    int64 NextRequest = 0;
 };

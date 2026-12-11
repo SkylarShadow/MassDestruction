@@ -1,11 +1,21 @@
 #pragma once
 
 #include "Visual/MassUnitVisualTrait.h"
+#include "NativeGameplayTags.h"
 #include "MassHybridVisualTrait.generated.h"
 
 class USkeletalMesh;
 class UAnimSequence;
 class UNiagaraSystem;
+
+namespace MassVisualTags
+{
+    MASSBILITYPRESENTATION_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Idle);
+    MASSBILITYPRESENTATION_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Move);
+    MASSBILITYPRESENTATION_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Attack);
+    MASSBILITYPRESENTATION_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Hit);
+    MASSBILITYPRESENTATION_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(Death);
+}
 
 UENUM(BlueprintType)
 enum class EMassVisualMode : uint8 { NiagaraVAT, Skeletal, Hidden };
@@ -28,6 +38,12 @@ struct MASSBILITYPRESENTATION_API FMassVisualClip
     float PlayRate = 1.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation")
     bool bLoop = false;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation")
+    int32 Priority = 10;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation", meta=(ClampMin="0"))
+    float BlendSeconds = .15f;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation")
+    bool bRestartOnRepeat = true;
 };
 
 UCLASS(DisplayName="Hybrid Skeletal / Niagara VAT")
@@ -35,6 +51,7 @@ class MASSBILITYPRESENTATION_API UMassHybridVisualTrait : public UMassUnitVisual
 {
     GENERATED_BODY()
 public:
+    virtual void PostLoad() override;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Visual")
     EMassVisualMode DefaultMode = EMassVisualMode::NiagaraVAT;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Visual")
@@ -50,12 +67,15 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="FX")
     TObjectPtr<UNiagaraSystem> DeathFX;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation")
+    TMap<FGameplayTag, FMassVisualClip> Animations;
+    /** Serialized only to migrate existing enum-based assets. */
+    UPROPERTY()
     TMap<EMassVisualAnimation, FMassVisualClip> Clips;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation", meta=(ClampMin="1"))
     float ReferenceMoveSpeed = 300.f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation", meta=(ClampMin="0"))
     float MoveThreshold = 3.f;
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation", meta=(ClampMin="0"))
+    UPROPERTY()
     float BlendSeconds = .15f;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Skeletal")
     bool bCastShadow = true;
